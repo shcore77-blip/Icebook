@@ -1537,6 +1537,7 @@ details.home-sec[open] > summary::after { content:'›'; transform:rotate(-90deg
 .sd-mxsum span { font-size:var(--t1); color:var(--ink-dim); font-weight:600; }
 .sd-mxr { background:var(--surface); border:1px solid var(--border); border-radius:var(--r-card); padding:12px 14px; margin-bottom:10px; }
 .sd-mxr.done { opacity:.78; }
+.mx-find { margin:0 0 12px; }
 .sd-mxh { display:flex; align-items:center; gap:12px; }
 .sd-mxn { flex:1; min-width:0; }
 .sd-mxn b { display:block; font-size:var(--t2); font-weight:800; }
@@ -3938,16 +3939,56 @@ function viewMxSend0(){
     + '<button type="button" data-action="mx-month" data-n="1" aria-label="다음 달" style="transform:scaleX(-1)">' + sdIc('chevl') + '</button></div>';
   h += '<div class="sd-mxsum"><b>' + done + ' / ' + rows.length + '곳 보냄</b><span>보낼 곳 ' + (rows.length - done) + '곳 남았어요</span></div>';
   h += '<div class="hint" style="margin:6px 2px 10px;">📤 보내기를 누르면 PDF가 만들어지고, 카톡·문자·메일 중 골라 바로 보낼 수 있어요. 보내면 자동으로 「보냄」 체크돼요. 다른 방법으로 보냈으면 「보냄 체크」를 눌러 주세요.</div>';
+  var fq = state.mxFind || '', fOk = mxFindIds(fq);
+  h += '<div class="mx-find no-print"><input type="search" id="mx-find" class="search-input" placeholder="🔍 거래처 찾기 (이름 · 별칭 · 주소 · 전화번호)" value="' + esc(fq) + '" autocomplete="off" style="margin:0;">'
+    + '<div id="mx-find-info" class="meta" style="margin:6px 2px 0;">' + mxFindInfo(fq, rows, fOk) + '</div></div>';
   if (!rows.length) h += '<div class="empty">이 달에는 보낼 거래 내역이 없어요.</div>';
   rows.forEach(function(o){
-    h += '<div class="sd-mxr' + (o.sent ? ' done' : '') + '"><div class="sd-mxh">' + sdAvatar(o.c.name) + '<div class="sd-mxn"><b>' + esc(o.c.name) + ' <span class="badge ' + (o.cat === '석유' ? 'oil' : 'ice') + '">' + o.cat + '</span></b><small>' + o.n + '건' + (state.showMoney ? ' · ' + won(o.amt) : '') + '</small></div>'
+    h += '<div class="sd-mxr' + (o.sent ? ' done' : '') + '" data-mxcid="' + esc(o.c.id) + '"' + (fOk && !fOk[o.c.id] ? ' style="display:none"' : '') + '><div class="sd-mxh">' + sdAvatar(o.c.name) + '<div class="sd-mxn"><b>' + esc(o.c.name) + ' <span class="badge ' + (o.cat === '석유' ? 'oil' : 'ice') + '">' + o.cat + '</span></b><small>' + o.n + '건' + (state.showMoney ? ' · ' + won(o.amt) : '') + '</small></div>'
       + '<span class="sd-st ' + (o.sent ? 'ok' : 'bad') + '">' + (o.sent ? '✅ 보냄 ' + mxSentDate(o.sent) : '안 보냄') + '</span></div>'
       + '<div class="sd-mxa"><button type="button" class="btn sm primary" data-action="mx-send" data-id="' + o.c.id + '" data-f="' + f + '" data-t="' + t + '" data-cat="' + o.cat + '">📤 ' + (o.sent ? '다시 보내기' : '보내기') + '</button>'
       + '<button type="button" class="btn sm" data-action="mx-sent-toggle" data-id="' + o.c.id + '" data-f="' + f + '" data-t="' + t + '" data-cat="' + o.cat + '" data-on="' + (o.sent ? '0' : '1') + '">' + (o.sent ? '보냄 해제' : '보냄 체크') + '</button>'
       + '<button type="button" class="btn sm" data-action="crm-client" data-id="' + o.c.id + '" data-cat="' + o.cat + '">명세서 보기</button></div></div>';
   });
+  h += '<div id="mx-find-more">' + mxFindMore(fq, rows) + '</div>';
   return h;
 }
+/* ---- 거래명세서 보내기 · 거래처 찾기 ---- */
+function mxFindIds(q){
+  if (!String(q || '').trim()) return null;
+  var ok = {}; clientMatches(q).forEach(function(c){ ok[c.id] = 1; });
+  var nq = String(q).replace(/\s+/g, '').toLowerCase();
+  state.clients.forEach(function(c){ if (nq && ((c.name || '') + (c.bizName || '')).replace(/\s+/g, '').toLowerCase().indexOf(nq) !== -1) ok[c.id] = 1; });
+  return ok;
+}
+function mxFindInfo(q, rows, ok){
+  if (!ok) return '';
+  var n = rows.filter(function(o){ return ok[o.c.id]; }).length;
+  return n ? '이 달 목록에서 ' + n + '건 찾았어요.' : '이 달 목록에는 「' + esc(q) + '」 거래처가 없어요.';
+}
+function mxFindMore(q, rows){
+  var ok = mxFindIds(q); if (!ok) return '';
+  var inM = {}; rows.forEach(function(o){ inM[o.c.id] = 1; });
+  var list = state.clients.filter(function(c){ return ok[c.id] && !inM[c.id] && !c.isInternal; })
+    .sort(function(a, b){ return (a.name || '').localeCompare(b.name || '', 'ko'); });
+  if (!list.length) return rows.some(function(o){ return ok[o.c.id]; }) ? '' : '<div class="empty">찾는 거래처가 없어요. 이름 일부만 넣어 보세요.</div>';
+  var h = '<div class="meta" style="margin:12px 2px 6px;font-weight:700;">이 달 거래가 없는 거래처 (' + list.length + '곳)</div>';
+  list.slice(0, 15).forEach(function(c){
+    var l = lastSaleOf(c.id);
+    h += '<div class="sd-mxr"><div class="sd-mxh">' + sdAvatar(c.name) + '<div class="sd-mxn"><b>' + esc(c.name) + '</b><small>' + (l ? '마지막 거래 ' + fmtDate(l.date) : '거래 기록 없음') + '</small></div></div>'
+      + '<div class="sd-mxa"><button type="button" class="btn sm primary" data-action="crm-client" data-id="' + c.id + '">명세서 보기 (기간 선택)</button></div></div>';
+  });
+  if (list.length > 15) h += '<div class="hint" style="margin:0 2px 10px;">외 ' + (list.length - 15) + '곳 더 있어요. 이름을 더 자세히 넣어 보세요.</div>';
+  return h;
+}
+document.addEventListener('input', function(e){
+  var t = e.target; if (!t || t.id !== 'mx-find') return;
+  state.mxFind = t.value;
+  var rows = mxMonthRows(sdMxMonth()), ok = mxFindIds(t.value);
+  document.querySelectorAll('[data-mxcid]').forEach(function(el){ el.style.display = (ok && !ok[el.getAttribute('data-mxcid')]) ? 'none' : ''; });
+  var inf = document.getElementById('mx-find-info'); if (inf) inf.innerHTML = mxFindInfo(t.value, rows, ok);
+  var mo = document.getElementById('mx-find-more'); if (mo) mo.innerHTML = mxFindMore(t.value, rows);
+});
 
   /* ---------------- HOME ---------------- */
   function viewHome(){
