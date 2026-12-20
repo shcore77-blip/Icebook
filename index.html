@@ -4476,7 +4476,7 @@ document.addEventListener('input', function(e){
     if (sbx && sbx.dataset.cid !== form.clientId.value) {
       sbx.dataset.cid = form.clientId.value;
       var sc0 = clientById(form.clientId.value), ss0 = (sc0 && sc0.sites) || [];
-      sbx.innerHTML = ss0.length ? '<label class="field">📍 납품지 (계산서 이메일 구분)<select name="site"><option value="">기본 (거래처 이메일)</option>' + ss0.map(function(o){ return '<option value="' + esc(o.addr) + '">' + esc(o.addr) + (o.email ? ' · ' + esc(o.email) : '') + '</option>'; }).join('') + '</select></label>' : '';
+      sbx.innerHTML = sc0 ? nsSelectHtml(sc0, '', '📍 납품처 (현장별 거래명세서·계산서 이메일 구분)') : '';
     }
     var rbx = $('#recv-box');
     if (!rbx && vb && vb.parentNode) { rbx = document.createElement('div'); rbx.id = 'recv-box'; vb.parentNode.insertBefore(rbx, vb); }
@@ -5350,6 +5350,7 @@ document.addEventListener('input', function(e){
     var rvc = rvCandidates(s);
     if (rvc.length || s.reservationId) h += '<label class="field">행사 연결 (거래명세서 비고에 행사 위치가 들어가요)<select name="rvLink"><option value="">연결 안 함</option>' + rvc.map(function(x){ return '<option value="' + x.id + '"' + (x.id === s.reservationId ? ' selected' : '') + '>' + esc((x.address || '주소 없음') + ' · ' + fmtDate(x.startDate) + ((x.endDate && x.endDate !== x.startDate) ? '~' + fmtDate(x.endDate) : '') + (x.deliveryTime ? ' ' + x.deliveryTime : '')) + '</option>'; }).join('') + '</select></label>';
     h += '<label class="field">거래명세서 비고 (비우면 행사 주소가 자동으로 들어가요)<input type="text" name="remark" value="'+esc(s.remark||'')+'" placeholder="예: 서울시 ○○구 ○○로 1 행사장"></label>';
+    (function(){ var ec = clientById(s.clientId); if (ec) { var eh = siteOf(ec, s); h += nsSelectHtml(ec, s.site || (eh ? eh.addr : ''), '📍 납품처 (현장별 거래명세서)'); } })();
     h += '<div class="btn-row"><button type="button" class="btn" data-m="close">닫기</button><button type="submit" class="btn primary">수정 저장</button></div>';
     h += '<button type="button" class="btn block" style="margin-top:10px;" data-m="copy-sale" data-id="'+s.id+'">📋 오늘 날짜로 복사</button>';
     h += '<button type="button" class="btn danger block" data-m="delete-sale" data-id="'+s.id+'">이 판매 기록 삭제</button>';
@@ -5415,7 +5416,8 @@ document.addEventListener('input', function(e){
         reservationId: form.rvLink ? form.rvLink.value : ((old && old.reservationId) || ''),
         eventAddress: form.rvLink ? ((state.reservations.find(function(x){ return x.id === form.rvLink.value; }) || {}).address || '') : ((old && old.eventAddress) || ''),
         deliveredBy: staffNameOf(form),
-        invoiceDone: staffInvoiceOf(form)
+        invoiceDone: staffInvoiceOf(form),
+        site: nsFormSite(form, clientId, old)
       });
       closeModal();
       toast('판매 기록을 수정했어요.');
@@ -6961,7 +6963,7 @@ document.addEventListener('input', function(e){
         vehicle: form.vehicle ? form.vehicle.value : '',
         deliveredBy: staffNameOf(form),
         invoiceDone: staffInvoiceOf(form),
-        site: (function(){ var se = form.querySelector('[name="site"]'); return se ? se.value : ''; })()
+        site: nsFormSite(form, clientId, null)
       };
       stampNew(base);
       if (base.vehicle) state.mvVehicle = base.vehicle;
@@ -8880,6 +8882,194 @@ document.addEventListener('input', function(e){
       Array.prototype.forEach.call(rows.querySelectorAll('[data-site-row]'), function(r){ var ad = r.querySelector('[data-sf="addr"]').value.trim(), em = r.querySelector('[data-sf="email"]').value.trim(); if (ad) list.push({ addr: ad, email: em }); });
       try { await state.db.collection('clients').doc(cid).update({ sites: list }); c.sites = list; toast('납품지 ' + list.length + '곳을 저장했어요.'); render(); }
       catch (x) { toast('저장 중 오류가 발생했어요.'); }
+    }
+  });
+
+  /* ---------- 납품처 추가 · 선택 수정 (거래명세서 화면 · 판매 입력/편집) ---------- */
+  var NS_NEW = '__ns_new__';
+  var NS = null; /* { cid, from, to, cat, sites:[{key,addr,email,orig,unreg}], rows:[{id,orig,key,on}], bulk } */
+  async function nsRegister(cid, addr, email){
+    var c = clientById(cid); addr = String(addr || '').trim(); if (!c || !addr || !state.db) return false;
+    var ss = (c.sites || []).map(function(o){ return Object.assign({}, o); });
+    if (ss.some(function(o){ return siteNorm(o.addr) === siteNorm(addr); })) return false;
+    ss.push({ addr: addr, email: String(email || '').trim() });
+    try { await state.db.collection('clients').doc(cid).update({ sites: ss }); c.sites = ss; return true; }
+    catch (x) { toast('납품처 저장 중 오류가 발생했어요.'); return false; }
+  }
+  /* 판매 입력·편집 화면의 납품처 고르기 (＋ 새 납품처 바로 입력 가능) */
+  function nsSelectHtml(c, cur, label){
+    var ss = (c && c.sites) || [], has = false;
+    var opts = '<option value="">미지정 (거래처 기본)</option>' + ss.map(function(o){
+      var on = !!cur && siteNorm(o.addr) === siteNorm(cur); if (on) has = true;
+      return '<option value="' + esc(o.addr) + '"' + (on ? ' selected' : '') + '>' + esc(o.addr) + (o.email ? ' · ' + esc(o.email) : '') + '</option>';
+    }).join('');
+    if (cur && !has) opts += '<option value="' + esc(cur) + '" selected>' + esc(cur) + ' (목록에 없음)</option>';
+    opts += '<option value="' + NS_NEW + '">＋ 새 납품처 입력…</option>';
+    return '<div data-ns-field><label class="field">' + label + '<select name="site" data-ns-sel>' + opts + '</select></label>'
+      + '<label class="field" data-ns-newbox style="display:none;">새 납품처 이름·주소 (저장하면 이 거래처 납품처 목록에도 추가돼요)<input type="text" name="siteNew" placeholder="예: 판교 현장"></label></div>';
+  }
+  document.addEventListener('change', function(e){
+    var t = e.target; if (!t || !t.matches || !t.matches('[data-ns-sel]')) return;
+    var box = t.closest('[data-ns-field]'), nb = box && box.querySelector('[data-ns-newbox]'); if (!nb) return;
+    nb.style.display = t.value === NS_NEW ? '' : 'none';
+    if (t.value === NS_NEW) { var i = nb.querySelector('input'); if (i) i.focus(); }
+  });
+  function nsFormSite(form, cid, old){
+    var se = form.querySelector('[name="site"]'); if (!se) return (old && old.site) || '';
+    if (se.value !== NS_NEW) return se.value;
+    var ni = form.querySelector('[name="siteNew"]'), v = ni ? ni.value.trim() : '';
+    if (v) nsRegister(cid, v);
+    return v;
+  }
+  /* 거래명세서 카드의 버튼 */
+  function nsCardBtns(c){
+    return '<div class="quick-row" style="margin:0 0 10px;">'
+      + '<button type="button" class="btn sm" data-action="ns-add" data-cid="' + esc(c.id) + '">＋ 납품처 추가</button>'
+      + '<button type="button" class="btn sm primary" data-action="ns-assign" data-cid="' + esc(c.id) + '">✏️ 납품처 선택·수정</button></div>';
+  }
+  function nsKeyOfSale(c, s){
+    var hit = siteOf(c, s), a = hit ? hit.addr : siteKeyOf(s); if (!a) return '';
+    var k = siteNorm(a), f = NS.sites.filter(function(o){ return siteNorm(o.orig || o.addr) === k; })[0];
+    return f ? f.key : '';
+  }
+  function nsOpen(cid, addNew){
+    var c = clientById(cid); if (!c) return;
+    var f = mxFromVal(), t = mxToVal(), cat = mxCat(cid, f, t), n = 0;
+    NS = { cid: cid, from: f, to: t, cat: cat, sites: [], rows: [], bulk: '' };
+    (c.sites || []).forEach(function(o){ NS.sites.push({ key: 'k' + (n++), addr: o.addr || '', email: o.email || '', orig: o.addr || '' }); });
+    var list = state.sales.filter(function(x){ return x.clientId === cid && !isFactorySale(x) && (x.date || '') >= f && (x.date || '') <= t && (cat === '전체' || x.category === cat); })
+      .sort(function(a, b){ if (a.date !== b.date) return a.date < b.date ? -1 : 1; return (a.createdAt || 0) - (b.createdAt || 0); });
+    /* 판매 기록에만 적혀 있고 목록에 없는 납품지도 같이 보여줘요 */
+    list.forEach(function(x){
+      if (siteOf(c, x)) return; var a = siteKeyOf(x); if (!a) return;
+      if (!NS.sites.some(function(o){ return siteNorm(o.orig || o.addr) === siteNorm(a); })) NS.sites.push({ key: 'k' + (n++), addr: a, email: '', orig: a, unreg: true });
+    });
+    list.forEach(function(x){ var k = nsKeyOfSale(c, x); NS.rows.push({ id: x.id, orig: k, key: k, on: false }); });
+    if (addNew || !NS.sites.length) NS.sites.push({ key: 'k' + (n++), addr: '', email: '', orig: '' });
+    nsRender(addNew);
+  }
+  function nsSync(){
+    var sh = $('#modal-sheet'); if (!NS || !sh || !sh.querySelector('#ns-box')) return;
+    NS.sites.forEach(function(o){
+      var a = sh.querySelector('[data-ns-a="' + o.key + '"]'), m = sh.querySelector('[data-ns-e="' + o.key + '"]');
+      if (a) o.addr = a.value.trim(); if (m) o.email = m.value.trim();
+    });
+    NS.rows.forEach(function(r){
+      var s = sh.querySelector('[data-ns-row="' + r.id + '"]'), ck = sh.querySelector('[data-ns-ck="' + r.id + '"]');
+      if (s) r.key = s.value; if (ck) r.on = ck.checked;
+    });
+    var b = sh.querySelector('#ns-bulk'); if (b) NS.bulk = b.value;
+  }
+  function nsLive(){ return NS.sites.filter(function(o){ return !o.del && o.addr; }); }
+  function nsRender(focusLast){
+    var c = clientById(NS.cid); if (!c) return;
+    var live = nsLive();
+    var opt = function(cur){ return '<option value="">미지정</option>' + live.map(function(o){ return '<option value="' + o.key + '"' + (o.key === cur ? ' selected' : '') + '>' + esc(o.addr) + '</option>'; }).join(''); };
+    var h = '<div id="ns-box"><h3>📍 ' + esc(c.name) + ' · 납품처</h3>';
+    h += '<div class="hint" style="margin:0 0 10px;">① 납품처를 추가하거나 이름·이메일을 고치고 ② 아래 판매 기록마다 납품처를 골라 주세요. <b>저장</b>을 눌러야 반영돼요. 이름을 바꾸면 그 납품처로 지정된 기록도 같이 바뀌어요.</div>';
+    h += '<div style="font-weight:700;margin:4px 0 6px;">① 납품처 목록</div>';
+    NS.sites.forEach(function(o){
+      if (o.del) return;
+      h += '<div class="grid2" style="margin-bottom:4px;align-items:end;"><label class="field">납품처 이름·주소' + (o.unreg ? ' <span class="meta">(기록에만 있음 → 저장하면 목록에 등록)</span>' : '') + '<input type="text" data-ns-a="' + o.key + '" value="' + esc(o.addr) + '" placeholder="예: 판교 현장"></label>'
+        + '<label class="field">계산서 이메일 (선택)<input type="email" data-ns-e="' + o.key + '" value="' + esc(o.email) + '" placeholder="example@email.com"></label></div>'
+        + '<div style="text-align:right;margin:-2px 0 8px;"><button type="button" class="btn sm danger" data-ns="del" data-k="' + o.key + '">🗑 이 납품처 빼기</button></div>';
+    });
+    h += '<button type="button" class="btn sm block" data-ns="add" style="margin:0 0 14px;">＋ 납품처 추가</button>';
+    h += '<div style="font-weight:700;margin:4px 0 2px;">② 판매 기록별 납품처 (' + esc(NS.cat) + ' · ' + NS.from.replace(/-/g, '.') + ' ~ ' + NS.to.replace(/-/g, '.') + ' · ' + NS.rows.length + '건)</div>';
+    if (!NS.rows.length) h += '<div class="hint">이 기간에 판매 기록이 없어요. 거래명세서 화면에서 기간을 바꾼 뒤 다시 열어 주세요.</div>';
+    else {
+      h += '<div class="card" style="padding:10px;margin:6px 0 10px;"><div class="meta" style="margin-bottom:6px;">여러 건을 한 번에: 체크한 기록을 고른 납품처로 바꿔요</div>'
+        + '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;"><button type="button" class="btn sm" data-ns="all">전체 체크</button><button type="button" class="btn sm" data-ns="none">체크 해제</button>'
+        + '<select id="ns-bulk" style="flex:1 1 160px;min-height:40px;font-size:var(--t1);">' + opt(NS.bulk) + '</select><button type="button" class="btn sm primary" data-ns="bulk">체크한 건에 적용</button></div></div>';
+      NS.rows.forEach(function(r){
+        var s = state.sales.find(function(x){ return x.id === r.id; }); if (!s) return;
+        var ch = r.key !== r.orig;
+        h += '<div data-ns-wrap="' + r.id + '" style="display:flex;gap:8px;align-items:center;padding:8px 4px;border-top:1px solid var(--border);' + (ch ? 'background:var(--ice-soft);' : '') + '">'
+          + '<input type="checkbox" data-ns-ck="' + r.id + '"' + (r.on ? ' checked' : '') + ' style="width:22px;height:22px;flex:0 0 auto;">'
+          + '<div style="flex:1 1 auto;min-width:0;"><div style="font-weight:700;">' + fmtDate(s.date).slice(5) + ' · ' + esc(s.productName || '') + ' ' + fmtNum(s.quantity) + esc(unitOf(s)) + '</div>'
+          + '<div class="meta">' + won(s.saleAmount || 0) + (s.remark ? ' · ' + esc(s.remark) : '') + (ch ? ' · <b>바뀜</b>' : '') + '</div>'
+          + '<select data-ns-row="' + r.id + '" style="width:100%;margin-top:4px;min-height:40px;font-size:var(--t1);">' + opt(r.key) + '</select></div></div>';
+      });
+    }
+    h += '<div class="btn-row" style="margin-top:12px;"><button type="button" class="btn" data-ns="close">닫기</button><button type="button" class="btn primary" data-ns="save">저장</button></div></div>';
+    var sh0 = $('#modal-sheet'), md0 = $('#modal'), st0 = (sh0 && sh0.querySelector('#ns-box')) ? [sh0.scrollTop, md0 ? md0.scrollTop : 0] : null;
+    openModal(h);
+    if (st0) { sh0.scrollTop = st0[0]; if (md0) md0.scrollTop = st0[1]; }
+    if (focusLast) { var ins = document.querySelectorAll('#ns-box [data-ns-a]'); if (ins.length) ins[ins.length - 1].focus(); }
+  }
+  document.addEventListener('click', function(e){
+    var el = e.target && e.target.closest ? e.target.closest('[data-action="ns-add"],[data-action="ns-assign"]') : null; if (!el) return;
+    nsOpen(el.dataset.cid, el.dataset.action === 'ns-add');
+  });
+  document.addEventListener('change', function(e){
+    var t = e.target; if (!NS || !t || !t.matches || !t.matches('[data-ns-row]')) return;
+    nsSync();
+    var r = NS.rows.filter(function(x){ return x.id === t.dataset.nsRow; })[0], w = document.querySelector('[data-ns-wrap="' + t.dataset.nsRow + '"]');
+    if (r && w) w.style.background = r.key !== r.orig ? 'var(--ice-soft)' : '';
+  });
+  document.addEventListener('click', async function(e){
+    var el = e.target && e.target.closest ? e.target.closest('#ns-box [data-ns]') : null; if (!el || !NS) return;
+    var a = el.dataset.ns; nsSync();
+    if (a === 'close') {
+      var dirty = NS.rows.some(function(r){ return r.key !== r.orig; }) || NS.sites.some(function(o){ return o.del ? !!o.orig : (o.addr !== o.orig) || o.unreg; });
+      if (dirty && (await askChoice('저장하지 않고 닫을까요?', '바꾼 납품처 내용이 저장되지 않아요.', [{ label: '계속 고치기', value: 'no' }, { label: '닫기', value: 'yes', cls: 'danger' }])) !== 'yes') return;
+      NS = null; closeModal(); return;
+    }
+    if (a === 'add') { NS.sites.push({ key: 'k' + Date.now(), addr: '', email: '', orig: '' }); nsRender(true); return; }
+    if (a === 'del') {
+      var o = NS.sites.filter(function(x){ return x.key === el.dataset.k; })[0]; if (!o) return;
+      var used = NS.rows.filter(function(r){ return r.key === o.key; }).length;
+      if (o.addr && (await askChoice('납품처 빼기', '「' + o.addr + '」을(를) 목록에서 뺄까요?' + (used ? '\n이 납품처로 지정된 ' + used + '건은 「미지정」이 돼요.' : '') + '\n(저장을 눌러야 반영돼요)', [{ label: '취소', value: 'no' }, { label: '빼기', value: 'yes', cls: 'danger' }])) !== 'yes') return;
+      o.del = true; NS.rows.forEach(function(r){ if (r.key === o.key) r.key = ''; }); if (NS.bulk === o.key) NS.bulk = ''; nsRender(); return;
+    }
+    if (a === 'all' || a === 'none') { NS.rows.forEach(function(r){ r.on = a === 'all'; }); nsRender(); return; }
+    if (a === 'bulk') {
+      var on = NS.rows.filter(function(r){ return r.on; }); if (!on.length) { toast('먼저 바꿀 기록을 체크해 주세요.'); return; }
+      on.forEach(function(r){ r.key = NS.bulk; r.on = false; }); nsRender();
+      toast(on.length + '건을 「' + ((nsLive().filter(function(x){ return x.key === NS.bulk; })[0] || {}).addr || '미지정') + '」으로 바꿨어요. 저장을 눌러 주세요.'); return;
+    }
+    if (a === 'save') {
+      var live = nsLive(), seen = {}, dup = '';
+      live.forEach(function(x){ var k = siteNorm(x.addr); if (seen[k]) dup = x.addr; seen[k] = 1; });
+      if (dup) { toast('「' + dup + '」 납품처가 두 번 들어가 있어요. 하나만 남겨 주세요.'); return; }
+      var addrOf = function(k){ var x = live.filter(function(o){ return o.key === k; })[0]; return x ? x.addr : ''; };
+      var origOf = function(k){ var x = NS.sites.filter(function(o){ return o.key === k; })[0]; return x ? x.orig : ''; };
+      /* 바꿀 판매 기록: 고른 납품처가 바뀐 것 + 이름을 고친 납품처에 속한 것 */
+      var ups = [];
+      NS.rows.forEach(function(r){
+        var na = addrOf(r.key), oa = origOf(r.orig);
+        if (r.key !== r.orig || (r.key && na !== oa)) ups.push({ id: r.id, site: na });
+      });
+      var c = clientById(NS.cid); if (!c) return;
+      /* 이름을 고치거나 뺀 납품처: 기간 밖 기록도 같이 바꿔요 */
+      NS.sites.forEach(function(o){
+        if (!o.orig) return; var na = o.del ? '' : o.addr; if (!o.del && na === o.orig) return;
+        state.sales.forEach(function(s){
+          if (s.clientId !== c.id || !s.site || siteNorm(s.site) !== siteNorm(o.orig)) return;
+          if (ups.some(function(u){ return u.id === s.id; })) return;
+          ups.push({ id: s.id, site: na });
+        });
+      });
+      var newSites = live.map(function(o){ return { addr: o.addr, email: o.email }; });
+      var siteChanged = JSON.stringify(newSites) !== JSON.stringify((c.sites || []).map(function(o){ return { addr: o.addr || '', email: o.email || '' }; }));
+      if (!ups.length && !siteChanged) { toast('바뀐 내용이 없어요.'); return; }
+      var msg = (siteChanged ? '납품처 목록 ' + newSites.length + '곳을 저장하고\n' : '') + (ups.length ? '판매 기록 ' + ups.length + '건의 납품처를 바꿔요.' : '');
+      if ((await askChoice('저장할까요?', msg, [{ label: '취소', value: 'no' }, { label: '저장', value: 'yes', cls: 'primary' }])) !== 'yes') return;
+      try {
+        if (siteChanged) { await state.db.collection('clients').doc(c.id).update({ sites: newSites }); c.sites = newSites; }
+        for (var i = 0; i < ups.length; i++) {
+          await state.db.collection('sales').doc(ups[i].id).update({ site: ups[i].site });
+          var s = state.sales.find(function(x){ return x.id === ups[i].id; }); if (s) s.site = ups[i].site;
+        }
+        /* 거래명세서에서 고른 납품처 이름이 바뀌었으면 따라가요 */
+        if (state.mxSite && state.mxSite.cid === c.id) {
+          var cur = NS.sites.filter(function(o){ return o.orig && o.orig === state.mxSite.label; })[0];
+          state.mxSite = (cur && !cur.del && cur.addr) ? { cid: c.id, label: cur.addr } : (cur ? null : state.mxSite);
+        }
+        var blank = ups.filter(function(u){ return !u.site; }).map(function(u){ return state.sales.find(function(x){ return x.id === u.id; }); }).filter(function(s){ return s && siteOf(c, s); }).length;
+        NS = null; closeModal(); render();
+        toast('납품처를 저장했어요.' + (ups.length ? ' (판매 기록 ' + ups.length + '건)' : '') + (blank ? ' · ' + blank + '건은 행사 주소·비고 때문에 납품처가 자동으로 잡혀요' : ''));
+      } catch (x) { toast('저장 중 오류가 발생했어요. 다시 시도해 주세요.'); }
     }
   });
 
@@ -12154,9 +12344,10 @@ document.addEventListener('input', function(e){
     h += '<div class="seg no-print">' + ['전체', '얼음', '석유'].map(function(k){ return '<button type="button" class="' + (cat === k ? 'on' : '') + '" data-action="mx-cat" data-cat="' + k + '">' + k + ' (' + mxSales(c.id, f, t, k).length + '건)</button>'; }).join('') + '</div>';
     h += '<div class="card no-print">';
     var sL = mxSiteList(c), sCur = mxSiteCur(c.id);
+    if (!sL.length) h += '<div style="font-weight:700; margin:0 0 6px;">📍 납품처</div><div class="hint" style="margin:0 0 6px;">현장(납품처)마다 거래명세서를 따로 뽑으려면 납품처를 추가하고 판매 기록에 지정하세요.</div>' + nsCardBtns(c);
     if (sL.length) {
       var keepS = state.mxSite, sN = function(lbl){ state.mxSite = lbl ? { cid: c.id, label: lbl } : null; var n = mxSales(c.id, f, t, cat).length; state.mxSite = keepS; return n; };
-      h += '<div style="font-weight:700; margin:0 0 6px;">📍 납품지별로 따로 만들기</div><div class="chip-row" style="margin:0 0 6px;">'
+      h += nsCardBtns(c) + '<div style="font-weight:700; margin:0 0 6px;">📍 납품지별로 따로 만들기</div><div class="chip-row" style="margin:0 0 6px;">'
         + '<button type="button" class="chip-btn' + (sCur ? '' : ' on') + '" data-action="mx-site" data-cid="' + esc(c.id) + '" data-l=""' + (sCur ? '' : ' style="background:var(--ice);color:#fff;"') + '>전체 (' + sN('') + '건)</button>'
         + sL.map(function(it){ var on = sCur && sCur.label === it.label; return '<button type="button" class="chip-btn" data-action="mx-site" data-cid="' + esc(c.id) + '" data-l="' + esc(it.label) + '"' + (on ? ' style="background:var(--ice);color:#fff;"' : '') + '>📍 ' + esc(it.label) + ' (' + sN(it.label) + '건)</button>'; }).join('') + '</div>';
       h += '<div class="hint" style="margin:0 0 6px;">' + (sCur ? '지금 「' + esc(sCur.label) + '」 납품분만 보여요. 인쇄·PDF·이메일도 이 납품지만 나가요' + (mxSiteEmail(sCur) ? ' (이메일: ' + esc(mxSiteEmail(sCur)) + ')' : '') + '.' : '납품지를 누르면 그 현장 납품분만 따로 거래명세서가 만들어져요.') + '</div>';
