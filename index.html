@@ -2033,13 +2033,18 @@ html:root[data-theme="dark"] #app .dash-card.danger .dc-v{ color:var(--danger-in
 html:root[data-theme="dark"] #app input, html:root[data-theme="dark"] #app select, html:root[data-theme="dark"] #app textarea{ background:var(--surface-2); color:var(--ink); }
 html:root[data-theme="dark"] .modal-sheet, html:root[data-theme="dark"] .confirm-sheet{ background:var(--hd)!important; color:var(--ink); }
 @media (min-width:700px){ #app .nh-kpis{ grid-template-columns:repeat(2,minmax(0,1fr)); } #app .nh-twocol{ display:grid; grid-template-columns:1fr 1fr; gap:12px; } #app .nh-twocol > .nh-card{ margin:0 0 12px; } }
+#nav-back{ flex:none; border:0; background:var(--surface-2,#eef1f5); color:var(--ink,#111); font-weight:800; font-size:calc(15px*min(var(--fs,1),1.15)); padding:6px 10px; border-radius:10px; margin-right:8px; cursor:pointer; }
+#swipe-back-ind{ position:fixed; left:0; top:50%; width:44px; height:44px; margin-top:-22px; border-radius:50%; background:rgba(0,0,0,.55); color:#fff; display:flex; align-items:center; justify-content:center; font-size:26px; font-weight:800; z-index:99999; pointer-events:none; opacity:0; transform:translateX(-50px); transition:opacity .1s; }
+body[data-kb="1"] #backup-nag{ display:none!important; }
+body[data-kb="1"] #view #sale-form #save-btn{ position:static!important; margin:12px 0 0 auto!important; box-shadow:none!important; }
+body[data-kb="1"] #app #view{ padding-bottom:40px!important; }
 </style>
 </head>
 <body>
 <div id="app">
   <header class="topbar no-print">
     <div class="top-row">
-      <h1 id="topbar-title">얼음장부</h1>
+      <button type="button" id="nav-back" aria-label="이전 화면" style="display:none;">‹ 이전</button><h1 id="topbar-title">얼음장부</h1>
        <div class="fs-ctl"><button type="button" id="menu-btn" aria-label="전체 메뉴">☰</button><button type="button" id="help-btn" aria-label="사용 방법">📖</button><button type="button" id="fs-down" aria-label="글자 작게">가−</button><button type="button" id="fs-up" aria-label="글자 크게">가＋</button></div>
     </div>
     <div class="sub"><span class="dot off" id="sync-dot"></span><span id="sync-text">연결 중…</span></div>
@@ -3209,6 +3214,8 @@ html:root[data-theme="dark"] .modal-sheet, html:root[data-theme="dark"] .confirm
   /* ---------------- 화면 맞춤 (전체 크기) ---------------- */
   var FIT = { z: 90, b: 72 };
   try { var fsv = JSON.parse(localStorage.getItem('fitUi') || 'null'); if (fsv && fsv.z) FIT.z = fsv.z; if (fsv && typeof fsv.b === 'number') FIT.b = fsv.b; } catch (e) {}
+  /* 독립 앱(홈 화면)에는 아래 Claude 막대가 없어서 바닥 여백 72px를 0으로 (한 번만 자동 변경, 이후 직접 바꾼 값은 유지) */
+  try { if (window.top === window && !localStorage.getItem('fitB0')) { FIT.b = 0; localStorage.setItem('fitB0', '1'); localStorage.setItem('fitUi', JSON.stringify(FIT)); } } catch (e) {}
   function applyFit(){
     document.documentElement.style.setProperty('--zk', String(FIT.z / 100));
     try { localStorage.setItem('fitUi', JSON.stringify(FIT)); } catch (e) {}
@@ -3235,8 +3242,15 @@ html:root[data-theme="dark"] .modal-sheet, html:root[data-theme="dark"] .confirm
   function fitViewport(){
     var vv = window.visualViewport, h = window.innerHeight;
     if (vv && vv.height) h = Math.min(h, Math.round(vv.height * (vv.scale || 1)));
-    h = h - (FIT.b || 0);
+    var aeK = document.activeElement, typingK = aeK && /^(INPUT|TEXTAREA|SELECT)$/.test(aeK.tagName);
+    h = h - (typingK ? 0 : (FIT.b || 0));
+    if ((document.body.dataset.kb || '') !== (typingK ? '1' : '')) document.body.dataset.kb = typingK ? '1' : '';
     if (h > 200) document.documentElement.style.setProperty('--appH', h + 'px');
+    /* 키보드가 열려 아이폰이 화면을 위로 밀면(offsetTop), 앱 전체를 보이는 영역 위치로 같이 내려 빈 화면·잘림을 막아요 */
+    var ae0 = document.activeElement, typing0 = ae0 && /^(INPUT|TEXTAREA|SELECT)$/.test(ae0.tagName);
+    var off = (typing0 && vv) ? Math.max(0, Math.round(vv.offsetTop || 0)) : 0;
+    var curOff = document.body.dataset.kbOff || '0';
+    if (String(off) !== curOff) { document.body.dataset.kbOff = String(off); document.body.style.transform = off ? 'translateY(' + off + 'px)' : ''; }
     /* 키보드가 닫힌 뒤 화면이 위로 밀린 채 남는 현상 방지 */
     var ae = document.activeElement, typing = ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName);
     if (!typing && ((window.scrollY || 0) > 0 || (vv && vv.offsetTop > 0))) { try { window.scrollTo(0, 0); document.documentElement.scrollTop = 0; document.body.scrollTop = 0; } catch (e) {} }
@@ -3248,6 +3262,19 @@ html:root[data-theme="dark"] .modal-sheet, html:root[data-theme="dark"] .confirm
   document.addEventListener('input', function(e){ var t = e.target; if (t && t.id === 'recv-q') { state.recvQ = t.value; var pos = t.selectionStart; clearTimeout(state.recvQT); state.recvQT = setTimeout(function(){ render(); var n = $('#recv-q'); if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch (e2) {} } }, 250); return; } });
   document.addEventListener('input', function(e){ var t = e.target; if (t && t.id === 'dash-q') { state.dashQ = t.value; var tb = $('#dash-ctb'); if (tb) tb.innerHTML = dashClientRows(); } });
   document.addEventListener('focusout', function(){ setTimeout(fitViewport, 60); setTimeout(fitViewport, 350); setTimeout(fitViewport, 900); });
+  function kbReveal(el){
+    if (!el || !el.getBoundingClientRect) return;
+    var box = el.closest('.modal-sheet, .confirm-sheet, #view'); if (!box) return;
+    var vv = window.visualViewport, visH = vv ? vv.height : window.innerHeight;
+    var r = el.getBoundingClientRect(), br = box.getBoundingClientRect();
+    var top = Math.max(br.top, 0), bottom = Math.min(br.bottom, visH);
+    if (r.top < top + 8 || r.bottom > bottom - 8) box.scrollTop += (r.top + r.height / 2) - (top + bottom) / 2;
+  }
+  document.addEventListener('focusin', function(e){
+    var el = e.target; if (!el || !/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return;
+    [80, 320, 650].forEach(function(t){ setTimeout(function(){ fitViewport(); if (document.activeElement === el) kbReveal(el); }, t); });
+  });
+  document.addEventListener('focusout', function(){ setTimeout(fitViewport, 120); setTimeout(fitViewport, 450); });
   function bindViewportFit(){
     fitViewport();
     window.addEventListener('resize', fitViewport); window.addEventListener('orientationchange', function(){ setTimeout(fitViewport, 250); });
@@ -3553,7 +3580,8 @@ html:root[data-theme="dark"] .modal-sheet, html:root[data-theme="dark"] .confirm
     var v = state.catView; if (!list || v === 'all' || (v !== '얼음' && v !== '석유')) return list || [];
     return list.filter(function(r){ return rvCatsOf(r)[v]; });
   }
-  function render(){
+  function render(){ renderCore(); navAfterRender(); }
+  function renderCore(){
     _oc = {};
     setTimeout(bdSyncBar, 0);
     if (state.reservationsAll) state.reservations = rvCatFilter(state.reservationsAll);
@@ -5037,6 +5065,97 @@ document.addEventListener('input', function(e){
   /* ---------------- modal helpers ---------------- */
   function openModal(html){ $('#modal-sheet').innerHTML = html; $('#modal').classList.add('open'); }
   function closeModal(){ $('#modal').classList.remove('open', 'center'); $('#modal-sheet').innerHTML = ''; state.stockPop = false; }
+
+  /* ---------------- 뒤로가기 (이전 화면 · 팝업 닫기 · 밀어서 뒤로) ---------------- */
+  var NAV_KEYS = ['tab', 'selectedClientId', 'rvMode', 'inputMode', 'stockMode'];
+  var navRestoring = false, navModalOpen = false, navIdx = 0;
+  function navSnap(){ var o = {}; NAV_KEYS.forEach(function(k){ o[k] = state[k] == null ? null : state[k]; }); return o; }
+  function navKeyOf(o){ return NAV_KEYS.map(function(k){ return String(o && o[k] != null ? o[k] : ''); }).join('|'); }
+  function navBtnSync(){
+    if (!NAV_KEYS) return;
+    var b = document.getElementById('nav-back'); if (!b) return;
+    var hs = history.state, show = navModalOpen || (hs && hs.ib && hs.idx > 0) || state.tab !== 'home';
+    b.style.display = show ? '' : 'none';
+  }
+  function navAfterRender(){
+    if (!NAV_KEYS) return;
+    if (navRestoring) { navBtnSync(); return; }
+    var snap = navSnap(), key = navKeyOf(snap), hs = history.state;
+    try {
+      if (!hs || !hs.ib) { navIdx = 0; history.replaceState({ ib: 1, idx: 0, key: key, nav: snap }, ''); }
+      else if (hs.modal) { navIdx = hs.idx; history.replaceState({ ib: 1, idx: hs.idx, key: key, nav: snap }, ''); }
+      else if (hs.key !== key) { navIdx = (hs.idx || 0) + 1; history.pushState({ ib: 1, idx: navIdx, key: key, nav: snap }, ''); }
+    } catch(e){}
+    navBtnSync();
+  }
+  var _openModal0 = openModal, _closeModal0 = closeModal;
+  openModal = function(html){
+    _openModal0(html);
+    if (!navModalOpen) {
+      navModalOpen = true;
+      try { var hs = history.state || {}; history.pushState({ ib: 1, idx: (hs.idx || 0) + 1, key: (hs.key || '') + '|modal', nav: hs.nav || navSnap(), modal: 1 }, ''); } catch(e){}
+    }
+    navBtnSync();
+  };
+  closeModal = function(){
+    _closeModal0();
+    if (navModalOpen) {
+      navModalOpen = false;
+      /* 버튼으로 닫으면 팝업 기록을 지금 화면 기록으로 바꿔 둬요 (같은 화면이면 뒤로 갈 때 건너뛰어요) */
+      try { var hs = history.state; if (hs && hs.modal) { var snap = navSnap(); history.replaceState({ ib: 1, idx: hs.idx, key: navKeyOf(snap), nav: snap, dupOf: 1 }, ''); } } catch(e){}
+    }
+    navBtnSync();
+  };
+  function navCancelConfirm(){
+    var box = document.getElementById('confirm'); if (!box || !box.classList.contains('open')) return false;
+    var bs = box._buttons || [], k = 0;
+    for (var i = 0; i < bs.length; i++) { if (bs[i] && (bs[i].value === false || bs[i].value === 'cancel' || bs[i].value == null)) { k = i; break; } }
+    resolveChoice(k); return true;
+  }
+  window.addEventListener('popstate', function(e){
+    var st = e.state;
+    if (navCancelConfirm()) { try { history.pushState(st && st.ib ? st : { ib: 1, idx: 0, key: navKeyOf(navSnap()), nav: navSnap() }, ''); } catch(x){} return; }
+    if (navModalOpen) { navModalOpen = false; _closeModal0(); render(); navBtnSync(); return; }
+    if (!st || !st.ib || !st.nav) { if (state.tab !== 'home') { navRestoring = true; state.tab = 'home'; state.selectedClientId = null; try { render(); } finally { navRestoring = false; } try { history.replaceState({ ib: 1, idx: 0, key: navKeyOf(navSnap()), nav: navSnap() }, ''); } catch(x){} } navBtnSync(); return; }
+    navIdx = st.idx || 0;
+    if (st.key === navKeyOf(navSnap())) { if (navIdx > 0) { history.back(); } else navBtnSync(); return; }
+    navRestoring = true;
+    try {
+      NAV_KEYS.forEach(function(k){ if (k in st.nav) state[k] = st.nav[k]; });
+      if (state.rvMode === 'edit' && !state.rvDraft) state.rvMode = 'list';
+      render();
+      var v = $('#view'); if (v) v.scrollTo({ top: 0 });
+    } finally { navRestoring = false; }
+    navBtnSync();
+  });
+  document.addEventListener('click', function(e){
+    var b = e.target && e.target.closest ? e.target.closest('#nav-back') : null; if (!b) return;
+    e.preventDefault(); e.stopPropagation();
+    var hs = history.state;
+    if (navModalOpen || (hs && hs.ib && hs.idx > 0)) history.back();
+    else if (state.tab !== 'home') { state.tab = 'home'; state.selectedClientId = null; closeModal(); render(); }
+  }, true);
+  /* 아이폰 홈 화면 앱: 화면 왼쪽 끝에서 오른쪽으로 밀면 뒤로 (사파리에서는 원래 기능 사용) */
+  (function(){
+    var standalone = (window.navigator.standalone === true) || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+    if (!standalone) return;
+    var sx = 0, sy = 0, on = false, dx = 0, ind = null;
+    function indEl(){ if (!ind) { ind = document.createElement('div'); ind.id = 'swipe-back-ind'; ind.textContent = '‹'; document.body.appendChild(ind); } return ind; }
+    document.addEventListener('touchstart', function(e){
+      if (e.touches.length !== 1) { on = false; return; }
+      var t = e.touches[0]; on = t.clientX <= 24; sx = t.clientX; sy = t.clientY; dx = 0;
+    }, { passive: true });
+    document.addEventListener('touchmove', function(e){
+      if (!on) return; var t = e.touches[0]; dx = t.clientX - sx; var dy = Math.abs(t.clientY - sy);
+      if (dy > 40 && dy > dx) { on = false; if (ind) ind.style.opacity = 0; return; }
+      if (dx > 10) { var el = indEl(), k = Math.min(1, dx / 90); el.style.opacity = k; el.style.transform = 'translateX(' + (Math.min(dx, 90) - 50) + 'px)'; el.style.background = k >= 1 ? 'rgba(37,99,235,.9)' : 'rgba(0,0,0,.55)'; }
+    }, { passive: true });
+    document.addEventListener('touchend', function(){
+      if (ind) { ind.style.opacity = 0; ind.style.transform = 'translateX(-50px)'; }
+      if (on && dx >= 90) { var b = document.getElementById('nav-back'); if (b && b.style.display !== 'none') b.click(); }
+      on = false; dx = 0;
+    }, { passive: true });
+  })();
   var confirmResolve = null;
   function askChoice(title, msg, buttons){
     return new Promise(function(resolve){
@@ -5566,7 +5685,7 @@ document.addEventListener('input', function(e){
     else if (m === 'fitui') { openFitUi(); }
     else if (m === 'fit') { FIT.z = Math.max(60, Math.min(120, FIT.z + parseInt(el.dataset.d, 10))); applyFit(); openFitUi(); }
     else if (m === 'fit-b') { FIT.b = Math.max(0, Math.min(240, FIT.b + parseInt(el.dataset.d, 10))); applyFit(); openFitUi(); }
-    else if (m === 'fit-reset') { FIT.z = 90; FIT.b = 72; applyFit(); openFitUi(); }
+    else if (m === 'fit-reset') { FIT.z = 90; FIT.b = (window.top === window) ? 0 : 72; applyFit(); openFitUi(); }
     else if (m === 'nav') { closeModal(); var nb = document.querySelector('#tabbar [data-tab="' + el.dataset.tab + '"]'); if (nb) nb.click(); }
     else if (m === 'ft-save') { saveFactoryMove(); }
     else if (m === 'tax-open') { openTaxMsg(el.dataset.id); }
