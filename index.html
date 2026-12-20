@@ -3409,6 +3409,7 @@ html:root[data-theme="dark"] .modal-sheet, html:root[data-theme="dark"] .confirm
   }
 
   function onDataChange(){
+    _oc = {};
     var kqa = document.activeElement; if (state.tab === 'home' && kqa && kqa.closest && kqa.closest('#kq-card, .kq-pend')) return;
     if (state.tab === 'help' || state.tab === 'company' || state.tab === 'data' || state.tab === 'ai') return;
     if (state.tab === 'clients' && state.selectedClientId) { var ca = document.activeElement; if (ca && /^(INPUT|TEXTAREA|SELECT)$/.test(ca.tagName) && ca.closest && ca.closest('#view')) return; }
@@ -3553,6 +3554,7 @@ html:root[data-theme="dark"] .modal-sheet, html:root[data-theme="dark"] .confirm
     return list.filter(function(r){ return rvCatsOf(r)[v]; });
   }
   function render(){
+    _oc = {};
     setTimeout(bdSyncBar, 0);
     if (state.reservationsAll) state.reservations = rvCatFilter(state.reservationsAll);
     var view = $('#view');
@@ -5823,7 +5825,6 @@ document.addEventListener('input', function(e){
   /* 석유: 입고 없이 주유차에 남겨 둠 → 전날(마지막 기록일) 남은 양을 다음날 출고에 합산. 전날 실수량을 재 두었으면 그 값을 씁니다 */
   var _oc = {}, _ocT = 0;
   function oilCarry(date, p){
-    if (Date.now() - _ocT > 400) { _oc = {}; _ocT = Date.now(); }
     var key = date + '|' + p.id; if (key in _oc) return _oc[key];
     _oc[key] = 0;
     var prev = '';
@@ -6060,6 +6061,7 @@ document.addEventListener('input', function(e){
       var k = state.stock.findIndex(function(x){ return x.date === date && x.productId === pid; });
       var local = Object.assign({ id: date + '_' + pid }, doc);
       if (k >= 0) state.stock[k] = local; else state.stock.push(local);
+      _oc = {};
       return true;
     } catch(e){ toast('저장 중 오류가 발생했어요. 다시 시도해주세요.'); return false; }
   }
