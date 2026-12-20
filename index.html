@@ -5197,7 +5197,8 @@ document.addEventListener('input', function(e){
     if (!x) { openSaleEditor(id); return; }
     var choice = await askChoice('어떻게 할까요?',
       saleClientLabel(x) + ' · ' + (x.productName || '') + ' ' + fmtNum(x.quantity) + unitOf(x) + ' (' + fmtDate(x.date) + ')',
-      [{label:'취소', value:'cancel'}, {label:'🗑 삭제', value:'del'}, {label:'📋 복사하기', value:'copy'}, {label:'✏️ 편집', value:'edit', cls:'primary'}]);
+      [{label:'취소', value:'cancel'}, {label:'🗑 삭제', value:'del'}, {label:'📋 복사하기', value:'copy'}].concat(clientById(x.clientId) && !isFactorySale(x) ? [{label:'📍 납품처 바꾸기', value:'site'}] : []).concat([{label:'✏️ 편집', value:'edit', cls:'primary'}]));
+    if (choice === 'site') { nsQuick(id); return; }
     if (choice === 'del') { deleteSaleFlow(id); return; }
     if (choice === 'copy') copySaleFlow(id);
     else if (choice === 'edit') openSaleEditor(id);
@@ -5350,7 +5351,7 @@ document.addEventListener('input', function(e){
     var rvc = rvCandidates(s);
     if (rvc.length || s.reservationId) h += '<label class="field">행사 연결 (거래명세서 비고에 행사 위치가 들어가요)<select name="rvLink"><option value="">연결 안 함</option>' + rvc.map(function(x){ return '<option value="' + x.id + '"' + (x.id === s.reservationId ? ' selected' : '') + '>' + esc((x.address || '주소 없음') + ' · ' + fmtDate(x.startDate) + ((x.endDate && x.endDate !== x.startDate) ? '~' + fmtDate(x.endDate) : '') + (x.deliveryTime ? ' ' + x.deliveryTime : '')) + '</option>'; }).join('') + '</select></label>';
     h += '<label class="field">거래명세서 비고 (비우면 행사 주소가 자동으로 들어가요)<input type="text" name="remark" value="'+esc(s.remark||'')+'" placeholder="예: 서울시 ○○구 ○○로 1 행사장"></label>';
-    (function(){ var ec = clientById(s.clientId); if (ec) { var eh = siteOf(ec, s); h += nsSelectHtml(ec, s.site || (eh ? eh.addr : ''), '📍 납품처 (현장별 거래명세서)'); } })();
+    (function(){ var ec = clientById(s.clientId); if (ec) { var eh = siteOf(ec, s); h += nsSelectHtml(ec, s.site === SITE_NONE ? '' : (s.site || (eh ? eh.addr : '')), '📍 납품처 (현장별 거래명세서)'); } })();
     h += '<div class="btn-row"><button type="button" class="btn" data-m="close">닫기</button><button type="submit" class="btn primary">수정 저장</button></div>';
     h += '<button type="button" class="btn block" style="margin-top:10px;" data-m="copy-sale" data-id="'+s.id+'">📋 오늘 날짜로 복사</button>';
     h += '<button type="button" class="btn danger block" data-m="delete-sale" data-id="'+s.id+'">이 판매 기록 삭제</button>';
@@ -8848,10 +8849,16 @@ document.addEventListener('input', function(e){
   function clientById(id){ return state.clients.find(function(c){ return c.id === id; }); }
   /* ---------- 납품지별 이메일 (같은 명의 · 현장마다 계산서 이메일이 다를 때) ---------- */
   function siteNorm(a){ return String(a || '').replace(/\s+/g, '').replace(/^서울(특별)?시?/, '').toLowerCase(); }
-  function siteKeyOf(s){ return String((s && (s.site || s.eventAddress)) || '').trim(); }
+  var SITE_NONE = '-미지정-'; /* 직접 '미지정'으로 고른 기록 (행사 주소·비고로 자동 지정 안 함) */
+  function siteKeyOf(s){ if (s && s.site === SITE_NONE) return ''; return String((s && (s.site || s.eventAddress)) || '').trim(); }
   function siteOf(c, s){
     var ss = (c && c.sites) || []; if (!ss.length) return null;
-    var find = function(raw){ var k = siteNorm(raw), hit = null; if (!k) return null; ss.forEach(function(o){ var a = siteNorm(o.addr); if (!a || hit) return; if (a === k || k.indexOf(a) >= 0 || a.indexOf(k) >= 0) hit = o; }); return hit; };
+    if (s && s.site === SITE_NONE) return null;
+    /* 이름이 똑같은 납품처 먼저 → 없으면 가장 길게 겹치는 납품처 (예: '이안알앤씨'와 '이안알앤씨 삼성동'을 헷갈리지 않게) */
+    var find = function(raw){ var k = siteNorm(raw), hit = null, best = 0; if (!k) return null;
+      ss.forEach(function(o){ if (siteNorm(o.addr) === k && !hit) hit = o; }); if (hit) return hit;
+      ss.forEach(function(o){ var a = siteNorm(o.addr); if (!a) return; var sc = k.indexOf(a) >= 0 ? a.length : (a.indexOf(k) >= 0 ? k.length : 0); if (sc > best) { best = sc; hit = o; } });
+      return hit; };
     var key = siteKeyOf(s);
     if (key) return find(key);
     /* 납품지를 안 적고 비고에만 주소를 적은 경우: 등록한 납품지와 맞으면 그 납품지로 */
@@ -8914,9 +8921,15 @@ document.addEventListener('input', function(e){
     nb.style.display = t.value === NS_NEW ? '' : 'none';
     if (t.value === NS_NEW) { var i = nb.querySelector('input'); if (i) i.focus(); }
   });
+  /* '미지정'을 고르면: 행사 주소·비고 때문에 다른 납품처로 자동으로 잡히는 기록은 '직접 미지정'으로 저장 */
+  function nsStore(v, sale, cid){
+    if (v) return v; if (!sale) return '';
+    var c = clientById(cid || sale.clientId), tmp = Object.assign({}, sale, { site: '' });
+    return (c && (siteOf(c, tmp) || siteKeyOf(tmp))) ? SITE_NONE : '';
+  }
   function nsFormSite(form, cid, old){
     var se = form.querySelector('[name="site"]'); if (!se) return (old && old.site) || '';
-    if (se.value !== NS_NEW) return se.value;
+    if (se.value !== NS_NEW) return nsStore(se.value, old, cid);
     var ni = form.querySelector('[name="siteNew"]'), v = ni ? ni.value.trim() : '';
     if (v) nsRegister(cid, v);
     return v;
@@ -8934,8 +8947,9 @@ document.addEventListener('input', function(e){
   }
   function nsOpen(cid, addNew){
     var c = clientById(cid); if (!c) return;
-    var f = mxFromVal(), t = mxToVal(), cat = mxCat(cid, f, t), n = 0;
-    NS = { cid: cid, from: f, to: t, cat: cat, sites: [], rows: [], bulk: '' };
+    var all = !!(NS && NS.cid === cid && NS.wantAll);
+    var f = all ? '0000-01-01' : mxFromVal(), t = all ? '9999-12-31' : mxToVal(), cat = all ? '전체' : mxCat(cid, f, t), n = 0;
+    NS = { cid: cid, from: f, to: t, cat: cat, all: all, sites: [], rows: [], bulk: '' };
     (c.sites || []).forEach(function(o){ NS.sites.push({ key: 'k' + (n++), addr: o.addr || '', email: o.email || '', orig: o.addr || '' }); });
     var list = state.sales.filter(function(x){ return x.clientId === cid && !isFactorySale(x) && (x.date || '') >= f && (x.date || '') <= t && (cat === '전체' || x.category === cat); })
       .sort(function(a, b){ if (a.date !== b.date) return a.date < b.date ? -1 : 1; return (a.createdAt || 0) - (b.createdAt || 0); });
@@ -8975,7 +8989,8 @@ document.addEventListener('input', function(e){
         + '<div style="text-align:right;margin:-2px 0 8px;"><button type="button" class="btn sm danger" data-ns="del" data-k="' + o.key + '">🗑 이 납품처 빼기</button></div>';
     });
     h += '<button type="button" class="btn sm block" data-ns="add" style="margin:0 0 14px;">＋ 납품처 추가</button>';
-    h += '<div style="font-weight:700;margin:4px 0 2px;">② 판매 기록별 납품처 (' + esc(NS.cat) + ' · ' + NS.from.replace(/-/g, '.') + ' ~ ' + NS.to.replace(/-/g, '.') + ' · ' + NS.rows.length + '건)</div>';
+    h += '<div style="font-weight:700;margin:4px 0 2px;">② 판매 기록별 납품처 (' + (NS.all ? '전체 기간 · 얼음·석유 모두' : esc(NS.cat) + ' · ' + NS.from.replace(/-/g, '.') + ' ~ ' + NS.to.replace(/-/g, '.')) + ' · ' + NS.rows.length + '건)</div>';
+    h += '<div class="seg" style="margin:4px 0 6px;"><button type="button" class="' + (NS.all ? '' : 'on') + '" data-ns="per">거래명세서 기간만</button><button type="button" class="' + (NS.all ? 'on' : '') + '" data-ns="allp">전체 기간 (예전 기록까지)</button></div>';
     if (!NS.rows.length) h += '<div class="hint">이 기간에 판매 기록이 없어요. 거래명세서 화면에서 기간을 바꾼 뒤 다시 열어 주세요.</div>';
     else {
       h += '<div class="card" style="padding:10px;margin:6px 0 10px;"><div class="meta" style="margin-bottom:6px;">여러 건을 한 번에: 체크한 기록을 고른 납품처로 바꿔요</div>'
@@ -8986,7 +9001,7 @@ document.addEventListener('input', function(e){
         var ch = r.key !== r.orig;
         h += '<div data-ns-wrap="' + r.id + '" style="display:flex;gap:8px;align-items:center;padding:8px 4px;border-top:1px solid var(--border);' + (ch ? 'background:var(--ice-soft);' : '') + '">'
           + '<input type="checkbox" data-ns-ck="' + r.id + '"' + (r.on ? ' checked' : '') + ' style="width:22px;height:22px;flex:0 0 auto;">'
-          + '<div style="flex:1 1 auto;min-width:0;"><div style="font-weight:700;">' + fmtDate(s.date).slice(5) + ' · ' + esc(s.productName || '') + ' ' + fmtNum(s.quantity) + esc(unitOf(s)) + '</div>'
+          + '<div style="flex:1 1 auto;min-width:0;"><div style="font-weight:700;">' + (NS.all ? fmtDate(s.date).slice(2) : fmtDate(s.date).slice(5)) + ' · ' + esc(s.productName || '') + ' ' + fmtNum(s.quantity) + esc(unitOf(s)) + '</div>'
           + '<div class="meta">' + won(s.saleAmount || 0) + (s.remark ? ' · ' + esc(s.remark) : '') + (ch ? ' · <b>바뀜</b>' : '') + '</div>'
           + '<select data-ns-row="' + r.id + '" style="width:100%;margin-top:4px;min-height:40px;font-size:var(--t1);">' + opt(r.key) + '</select></div></div>';
       });
@@ -9015,6 +9030,12 @@ document.addEventListener('input', function(e){
       if (dirty && (await askChoice('저장하지 않고 닫을까요?', '바꾼 납품처 내용이 저장되지 않아요.', [{ label: '계속 고치기', value: 'no' }, { label: '닫기', value: 'yes', cls: 'danger' }])) !== 'yes') return;
       NS = null; closeModal(); return;
     }
+    if (a === 'per' || a === 'allp') {
+      var want = a === 'allp'; if (want === NS.all) return;
+      var dirty0 = NS.rows.some(function(r){ return r.key !== r.orig; }) || NS.sites.some(function(o){ return o.del ? !!o.orig : (o.addr !== o.orig) || o.unreg; });
+      if (dirty0 && (await askChoice('먼저 저장할까요?', '기간을 바꾸면 지금 고친 내용이 사라져요.', [{ label: '계속 고치기', value: 'no' }, { label: '버리고 바꾸기', value: 'yes', cls: 'danger' }])) !== 'yes') return;
+      NS.wantAll = want; nsOpen(NS.cid, false); return;
+    }
     if (a === 'add') { NS.sites.push({ key: 'k' + Date.now(), addr: '', email: '', orig: '' }); nsRender(true); return; }
     if (a === 'del') {
       var o = NS.sites.filter(function(x){ return x.key === el.dataset.k; })[0]; if (!o) return;
@@ -9038,7 +9059,7 @@ document.addEventListener('input', function(e){
       var ups = [];
       NS.rows.forEach(function(r){
         var na = addrOf(r.key), oa = origOf(r.orig);
-        if (r.key !== r.orig || (r.key && na !== oa)) ups.push({ id: r.id, site: na });
+        if (r.key !== r.orig || (r.key && na !== oa)) ups.push({ id: r.id, site: nsStore(na, state.sales.find(function(x){ return x.id === r.id; }), NS.cid) });
       });
       var c = clientById(NS.cid); if (!c) return;
       /* 이름을 고치거나 뺀 납품처: 기간 밖 기록도 같이 바꿔요 */
@@ -9047,7 +9068,7 @@ document.addEventListener('input', function(e){
         state.sales.forEach(function(s){
           if (s.clientId !== c.id || !s.site || siteNorm(s.site) !== siteNorm(o.orig)) return;
           if (ups.some(function(u){ return u.id === s.id; })) return;
-          ups.push({ id: s.id, site: na });
+          ups.push({ id: s.id, site: nsStore(na, s, c.id) });
         });
       });
       var newSites = live.map(function(o){ return { addr: o.addr, email: o.email }; });
@@ -9066,13 +9087,52 @@ document.addEventListener('input', function(e){
           var cur = NS.sites.filter(function(o){ return o.orig && o.orig === state.mxSite.label; })[0];
           state.mxSite = (cur && !cur.del && cur.addr) ? { cid: c.id, label: cur.addr } : (cur ? null : state.mxSite);
         }
-        var blank = ups.filter(function(u){ return !u.site; }).map(function(u){ return state.sales.find(function(x){ return x.id === u.id; }); }).filter(function(s){ return s && siteOf(c, s); }).length;
+        var blank = 0;
         NS = null; closeModal(); render();
-        toast('납품처를 저장했어요.' + (ups.length ? ' (판매 기록 ' + ups.length + '건)' : '') + (blank ? ' · ' + blank + '건은 행사 주소·비고 때문에 납품처가 자동으로 잡혀요' : ''));
+        toast('납품처를 저장했어요.' + (ups.length ? ' (판매 기록 ' + ups.length + '건)' : '') + '');
       } catch (x) { toast('저장 중 오류가 발생했어요. 다시 시도해 주세요.'); }
     }
   });
 
+
+  /* 판매 기록 하나 눌러서 납품처만 바로 바꾸기 */
+  function nsQuick(id, keepNew){
+    var x = state.sales.find(function(r){ return r.id === id; }); if (!x) return;
+    var c = clientById(x.clientId); if (!c) return;
+    var cur = siteOf(c, x), curA = cur ? cur.addr : siteKeyOf(x);
+    var same = state.sales.filter(function(r){ return r.id !== id && r.clientId === x.clientId && r.date === x.date && !isFactorySale(r); });
+    var b = function(v, lab, on){ return '<button type="button" class="btn block' + (on ? ' primary' : '') + '" data-nq="pick" data-v="' + esc(v) + '" style="margin:0 0 6px;text-align:left;">' + (on ? '✔ ' : '📍 ') + lab + '</button>'; };
+    var h = '<div id="nq-box" data-id="' + esc(id) + '"><h3>📍 납품처 바꾸기</h3><div class="meta" style="margin:0 0 10px;">' + esc(c.name) + ' · ' + fmtDate(x.date) + ' · ' + esc(x.productName || '') + ' ' + fmtNum(x.quantity) + esc(unitOf(x)) + '<br>지금: <b>' + (curA ? esc(curA) : '미지정') + '</b></div>';
+    h += (c.sites || []).map(function(o){ return b(o.addr, esc(o.addr), !!cur && cur.addr === o.addr); }).join('');
+    h += b('', '미지정 (거래처 기본)', !curA);
+    h += '<div class="grid2" style="align-items:end;margin-top:6px;"><label class="field">새 납품처 바로 추가<input type="text" id="nq-new" placeholder="예: 삼성동 현장"></label><button type="button" class="btn" data-nq="new" style="margin-bottom:10px;">＋ 추가하고 지정</button></div>';
+    if (same.length) h += '<label style="display:flex;gap:10px;align-items:center;margin:6px 0 10px;font-weight:700;"><input type="checkbox" id="nq-same" style="width:22px;height:22px;"> 같은 날 이 거래처 기록 ' + same.length + '건도 같이 바꾸기</label>';
+    h += '<div class="btn-row"><button type="button" class="btn" data-m="close">닫기</button><button type="button" class="btn" data-nqe="1">✏️ 전체 편집</button></div></div>';
+    openModal(h);
+  }
+  document.addEventListener('click', function(e){
+    var el = e.target && e.target.closest ? e.target.closest('#nq-box [data-nqe]') : null; if (!el) return;
+    var id = el.closest('#nq-box').dataset.id; closeModal(); openSaleEditor(id);
+  });
+  document.addEventListener('click', async function(e){
+    var el = e.target && e.target.closest ? e.target.closest('#nq-box [data-nq]') : null; if (!el) return;
+    var box = el.closest('#nq-box'), id = box.dataset.id, x = state.sales.find(function(r){ return r.id === id; }); if (!x) return;
+    var c = clientById(x.clientId); if (!c) return;
+    var v = el.dataset.v || '';
+    if (el.dataset.nq === 'new') { v = (box.querySelector('#nq-new') || {}).value || ''; v = v.trim(); if (!v) { toast('새 납품처 이름을 적어 주세요.'); return; } }
+    var sm = box.querySelector('#nq-same'), ids = [id];
+    if (sm && sm.checked) state.sales.forEach(function(r){ if (r.id !== id && r.clientId === x.clientId && r.date === x.date && !isFactorySale(r)) ids.push(r.id); });
+    if ((await askChoice('납품처를 바꿀까요?', ids.length + '건 → ' + (v || '미지정') + (el.dataset.nq === 'new' ? '\n(납품처 목록에도 추가돼요)' : ''), [{ label: '취소', value: 'no' }, { label: '바꾸기', value: 'yes', cls: 'primary' }])) !== 'yes') return;
+    try {
+      if (el.dataset.nq === 'new') await nsRegister(c.id, v);
+      for (var i = 0; i < ids.length; i++) {
+        var r = state.sales.find(function(y){ return y.id === ids[i]; }); if (!r) continue;
+        var sv = nsStore(v, r, c.id);
+        await state.db.collection('sales').doc(r.id).update({ site: sv }); r.site = sv;
+      }
+      closeModal(); render(); toast(ids.length + '건 납품처를 「' + (v || '미지정') + '」(으)로 바꿨어요.');
+    } catch (x2) { toast('저장 중 오류가 발생했어요. 다시 시도해 주세요.'); }
+  });
   function buildCrm(){
     var by = {}, t = new Date(); t.setMonth(t.getMonth() - 3); var cut3 = ymdLocal(t);
     state.sales.forEach(function(s){
@@ -11888,7 +11948,10 @@ document.addEventListener('input', function(e){
     if (t.closest('[data-action="list-view"]')) { state.listTable = false; try { localStorage.setItem('listTable', ''); } catch(x){} }
     var r = t.closest('[data-sale-edit]'); if (!r || t.closest('#print-root') || t.closest('button,a,input,select,label')) return;
     var id = r.getAttribute('data-sale-edit'); if (!id || !state.sales.some(function(x){ return x.id === id; })) return;
-    e.preventDefault(); e.stopPropagation(); openSaleEditor(id);
+    e.preventDefault(); e.stopPropagation();
+    /* 거래명세서 표의 줄: 납품처 바로 바꾸기 (거기서 전체 편집도 가능) */
+    var sx = state.sales.find(function(x){ return x.id === id; });
+    if (r.closest('.mx-wrap') && sx && clientById(sx.clientId) && !isFactorySale(sx)) nsQuick(id); else openSaleEditor(id);
   }, true);
   /* ===== 정산 탭 맨 위: 이달 매출·매입·남은 돈 / 받을 돈 / 할 일을 한 화면에 ===== */
   function stMonth(){ return state.stM || todayStr().slice(0, 7); }
@@ -12350,7 +12413,7 @@ document.addEventListener('input', function(e){
       h += nsCardBtns(c) + '<div style="font-weight:700; margin:0 0 6px;">📍 납품지별로 따로 만들기</div><div class="chip-row" style="margin:0 0 6px;">'
         + '<button type="button" class="chip-btn' + (sCur ? '' : ' on') + '" data-action="mx-site" data-cid="' + esc(c.id) + '" data-l=""' + (sCur ? '' : ' style="background:var(--ice);color:#fff;"') + '>전체 (' + sN('') + '건)</button>'
         + sL.map(function(it){ var on = sCur && sCur.label === it.label; return '<button type="button" class="chip-btn" data-action="mx-site" data-cid="' + esc(c.id) + '" data-l="' + esc(it.label) + '"' + (on ? ' style="background:var(--ice);color:#fff;"' : '') + '>📍 ' + esc(it.label) + ' (' + sN(it.label) + '건)</button>'; }).join('') + '</div>';
-      h += '<div class="hint" style="margin:0 0 6px;">' + (sCur ? '지금 「' + esc(sCur.label) + '」 납품분만 보여요. 인쇄·PDF·이메일도 이 납품지만 나가요' + (mxSiteEmail(sCur) ? ' (이메일: ' + esc(mxSiteEmail(sCur)) + ')' : '') + '.' : '납품지를 누르면 그 현장 납품분만 따로 거래명세서가 만들어져요.') + '</div>';
+      h += '<div class="hint" style="margin:0 0 6px;">' + (sCur ? '지금 「' + esc(sCur.label) + '」 납품분만 보여요. 인쇄·PDF·이메일도 이 납품지만 나가요' + (mxSiteEmail(sCur) ? ' (이메일: ' + esc(mxSiteEmail(sCur)) + ')' : '') + '.' : '납품지를 누르면 그 현장 납품분만 따로 거래명세서가 만들어져요. 아래 명세서의 줄을 누르면 「📍 납품처 바꾸기」로 그 기록만 바로 고칠 수 있어요.') + '</div>';
       h += '<button type="button" class="btn sm block" data-action="mx-site-all" data-id="' + esc(c.id) + '" style="margin:0 0 12px;">📄 납품지별 거래명세서 한 번에 PDF (' + sL.filter(function(it){ return sN(it.label) > 0; }).length + '장 묶음)</button>';
     }
     h += '<div class="chip-row">' + [['month','이번 달'],['last','지난 달'],['q3','최근 3개월'],['year','올해'],['all','전체']].map(function(x){ return '<button type="button" class="chip-btn" data-action="mx-range" data-r="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div>';
