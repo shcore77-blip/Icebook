@@ -3248,7 +3248,9 @@ body[data-kb="1"] #app #view{ padding-bottom:40px!important; }
     if (h > 200) document.documentElement.style.setProperty('--appH', h + 'px');
     /* 키보드가 열려 아이폰이 화면을 위로 밀면(offsetTop), 앱 전체를 보이는 영역 위치로 같이 내려 빈 화면·잘림을 막아요 */
     var ae0 = document.activeElement, typing0 = ae0 && /^(INPUT|TEXTAREA|SELECT)$/.test(ae0.tagName);
-    var off = (typing0 && vv) ? Math.max(0, Math.round(vv.offsetTop || 0)) : 0;
+    /* 키보드가 열려 아이폰이 페이지를 위로 밀어 올리면 먼저 맨 위로 되돌리고, 그래도 밀려 있으면 앱을 그만큼 내려요 */
+    if (typing0 && ((window.scrollY || 0) > 0 || (vv && vv.offsetTop > 0))) { try { window.scrollTo(0, 0); document.documentElement.scrollTop = 0; document.body.scrollTop = 0; } catch (e) {} }
+    var off = (typing0 && vv) ? Math.max(0, Math.round((vv.offsetTop || 0) - (window.scrollY || 0) + (window.scrollY || 0))) : 0;
     var curOff = document.body.dataset.kbOff || '0';
     if (String(off) !== curOff) { document.body.dataset.kbOff = String(off); document.body.style.transform = off ? 'translateY(' + off + 'px)' : ''; }
     /* 키보드가 닫힌 뒤 화면이 위로 밀린 채 남는 현상 방지 */
