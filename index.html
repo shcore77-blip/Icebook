@@ -743,6 +743,9 @@ button.pay-chip { font-family:inherit; color:var(--ink); cursor:pointer; }
   .ps-row.rem b { font-size:var(--t3); }
   .ps-row.rem.due b { color:var(--danger); }
   .ps-hint { font-size:var(--t1); color:var(--ink-dim); line-height:1.45; margin-top:2px; }
+  .ps-qty { font-size:var(--t2); font-weight:800; color:var(--oil); line-height:1.35; padding-bottom:2px; }
+  .prepay-qty { color:var(--oil); font-weight:700; }
+  .prepay-qty-line { margin-top:3px; }
   .swrow input:focus-visible + .trk { outline:2px solid var(--ice); outline-offset:2px; }
   .sw-sub { display:flex; flex-direction:column; gap:12px; border-left:3px solid var(--ice-soft); padding-left:10px; margin:0; }
   .sw-sub > * { margin:0 !important; }
@@ -2198,12 +2201,58 @@ body[data-kb="1"] #app #view{ padding-bottom:40px!important; }
   function laterPaidOf(s){ return Math.max(0, (Number(s && s.paid) || 0) - prepaidOf(s)); }
   function isPartialPrepay(s){ return !!(s && s.receivableStatus === '미수금' && prepaidOf(s) > 0 && owed(s) > 0); }
   function isPrepaidDone(s){ return !!(s && prepaidOf(s) > 0 && owed(s) <= 0); }
+  /* ===== 선결제 수량(통 · L · 개) =====
+     prepaidQty 는 선결제로 받은 몫의 수량이에요. 예전 기록처럼 prepaidQty 가 없으면
+     총액 / 수량(부가세 포함 1통 단가)으로 환산해서 보여 주고, 저장된 데이터를 바꾸지는 않아요. */
+  function prepayUnit(s){ return String(unitOf(s) || '').trim() || '통'; }
+  function qtyNumText(v){ var n = Math.round((Number(v)||0)*10)/10; if (Math.abs(n - Math.round(n)) < 0.05) return fmtNum(Math.round(n)); return '약 ' + n.toFixed(1); }
+  function qtyUnitLabel(v, unit){ return qtyNumText(v) + (unit == null ? '통' : String(unit)); }
+  /* 수량(통) → 선결제 금액 / 금액 → 수량. 총 수량·총액을 넘으면 총액·총수량에서 멈춰요. */
+  function prepayQtyToAmount(q, totalAmt, qtyD){ if (!(totalAmt > 0) || !(qtyD > 0)) return 0; var pq = Math.max(0, Number(q) || 0); if (pq > qtyD) pq = qtyD; if (pq <= 0) return 0; if (pq >= qtyD) return Math.round(totalAmt); return Math.min(Math.round(totalAmt), Math.round((totalAmt / qtyD) * pq)); }
+  function prepayAmountToQty(amt, totalAmt, qtyD){ if (!(totalAmt > 0) || !(qtyD > 0)) return 0; var a = Math.min(totalAmt, Math.max(0, Number(amt) || 0)); if (a <= 0) return 0; return Math.round(Math.min(qtyD, a / (totalAmt / qtyD)) * 100) / 100; }
+  function prepaidDerivedQty(s){ var q = Number(s && s.quantity)||0, tot = s ? vatOf(s).total : 0, pp = prepaidApplied(s); if (!(q > 0) || !(tot > 0) || !(pp > 0)) return 0; return Math.min(q, pp / (tot / q)); }
+  function prepaidQtyOf(s){ var q = Number(s && s.quantity)||0, pp = prepaidApplied(s); if (!(q > 0) || !(pp > 0)) return 0; var raw = s && s.prepaidQty; if (raw != null && raw !== '' && isFinite(Number(raw)) && Number(raw) > 0) return Math.min(q, Number(raw)); return prepaidDerivedQty(s); }
+  function prepaidRemainQty(s){ var q = Number(s && s.quantity)||0; if (!(q > 0)) return 0; if (owed(s) <= 0) return 0; return Math.max(0, q - prepaidQtyOf(s)); }
+  function prepayQtyLine(s){ var q = Number(s && s.quantity)||0; if (!(q > 0) || prepaidApplied(s) <= 0) return ''; var u = prepayUnit(s); return '총 ' + qtyUnitLabel(q, u) + ' · 선결제 ' + qtyUnitLabel(prepaidQtyOf(s), u) + ' · 잔여 ' + qtyUnitLabel(prepaidRemainQty(s), u); }
+  function prepayQtyShort(s){ var q = Number(s && s.quantity)||0; if (!(q > 0) || prepaidApplied(s) <= 0) return ''; var u = prepayUnit(s); return qtyNumText(prepaidQtyOf(s)) + '/' + fmtNum(q) + u + ' · 잔여 ' + qtyUnitLabel(prepaidRemainQty(s), u); }
+  function prepayQtyTag(s){ var q = prepaidQtyOf(s); return q > 0 ? qtyUnitLabel(q, prepayUnit(s)) : ''; }
+  function prepayRemainTag(s){ var r = prepaidRemainQty(s); return r > 0 ? qtyUnitLabel(r, prepayUnit(s)) : ''; }
+  /* 거래명세서 비고: '일부 선결제 3통(90,000원) · 잔여 2통(60,000원)' */
+  function prepayNoteText(s){
+    var pp = prepaidApplied(s); if (!(pp > 0) || !(Number(s && s.quantity) > 0)) return '';
+    var qt = prepayQtyTag(s), rt = prepayRemainTag(s);
+    if (s.receivableStatus === '미수금' && owed(s) > 0) return '일부 선결제 ' + (qt ? qt + '(' + fmtNum(pp) + '원)' : fmtNum(pp) + '원') + (rt ? ' · 잔여 ' + rt + '(' + fmtNum(owed(s)) + '원)' : ' (남은 ' + fmtNum(owed(s)) + '원)');
+    return '선결제 ' + (qt ? qt + '(' + fmtNum(pp) + '원)' : fmtNum(pp) + '원') + ' 완납';
+  }
+  /* 거래처별 최근 판매 · 미수 · 일부 선결제 요약 (검색 결과에 최근 1건 + 상태 배지를 보여 줄 때 씀) */
+  function clientInfoMap(){
+    var m = {};
+    (state.sales || []).forEach(function(s){
+      if (!s.clientId || isFactorySale(s)) return;
+      var x = m[s.clientId] || (m[s.clientId] = { debt: 0, partialCnt: 0, partialQty: {}, hasPre: false, last: null });
+      if (!x.last || s.date > x.last.date || (s.date === x.last.date && (s.createdAt || 0) > (x.last.createdAt || 0))) x.last = s;
+      var o = owed(s);
+      if (o > 0) { x.debt += o; if (isPartialPrepay(s)) { x.partialCnt++; var u = prepayUnit(s); x.partialQty[u] = (x.partialQty[u] || 0) + prepaidRemainQty(s); } }
+      if (prepaidApplied(s) > 0) x.hasPre = true;
+    });
+    return m;
+  }
+  function clientSearchBadge(info){
+    if (!info) return '';
+    if (info.partialCnt > 0) {
+      var qs = Object.keys(info.partialQty).filter(function(u){ return info.partialQty[u] > 0; }).map(function(u){ return qtyUnitLabel(info.partialQty[u], u); }).join(' · ');
+      return '<span class="badge oil">일부 선결제</span> <span class="badge danger">미수 잔액 ' + won(info.debt) + '</span>' + (qs ? ' <b class="prepay-qty">잔여 ' + esc(qs) + '</b>' : '');
+    }
+    if (info.debt > 0) return '<span class="badge danger">미수금 ' + won(info.debt) + '</span>';
+    if (info.hasPre) return '<span class="badge success">선결제 완납</span>';
+    return '<span class="badge success">완납</span>';
+  }
   function prepayInfo(s){
     if (!s) return null;
     var pp = prepaidApplied(s), o = owed(s);
     if (pp > 0) return (s.receivableStatus === '미수금' && o > 0)
-      ? { key:'partial', badge:'일부 선결제', txt:'선결제 ' + fmtNum(pp) + '원 · 잔액 ' + fmtNum(o) + '원' }
-      : { key:'full', badge:'선결제 완납', txt:'선결제 ' + fmtNum(pp) + '원 · 잔액 0원' };
+      ? { key:'partial', badge:'일부 선결제', txt:'선결제 ' + fmtNum(pp) + '원 · 잔액 ' + fmtNum(o) + '원' + (prepayQtyLine(s) ? ' · ' + prepayQtyLine(s) : '') }
+      : { key:'full', badge:'선결제 완납', txt:'선결제 ' + fmtNum(pp) + '원 · 잔액 0원' + (prepayQtyLine(s) ? ' · ' + prepayQtyLine(s) : '') };
     if (s.receivableStatus === '미수금' && (Number(s.paid) || 0) > 0 && o > 0) return { key:'paid', badge:'일부 입금', txt:'입금 ' + fmtNum(s.paid) + '원 · 잔액 ' + fmtNum(o) + '원' };
     return null;
   }
@@ -4051,10 +4100,10 @@ function mxFindMore(q, rows){
   var list = state.clients.filter(function(c){ return ok[c.id] && !inM[c.id] && !c.isInternal; })
     .sort(function(a, b){ return (a.name || '').localeCompare(b.name || '', 'ko'); });
   if (!list.length) return rows.some(function(o){ return ok[o.c.id]; }) ? '' : '<div class="empty">찾는 거래처가 없어요. 이름 일부만 넣어 보세요.</div>';
-  var h = '<div class="meta" style="margin:12px 2px 6px;font-weight:700;">이 달 거래가 없는 거래처 (' + list.length + '곳)</div>';
+  var h = '<div class="meta" style="margin:12px 2px 6px;font-weight:700;">이 달 거래가 없는 거래처 (' + list.length + '곳)</div>', im = clientInfoMap();
   list.slice(0, 15).forEach(function(c){
-    var l = lastSaleOf(c.id);
-    h += '<div class="sd-mxr"><div class="sd-mxh">' + sdAvatar(c.name) + '<div class="sd-mxn"><b>' + esc(c.name) + '</b><small>' + (l ? '마지막 거래 ' + fmtDate(l.date) : '거래 기록 없음') + '</small></div></div>'
+    var l = lastSaleOf(c.id), info = im[c.id] || null;
+    h += '<div class="sd-mxr"><div class="sd-mxh">' + sdAvatar(c.name) + '<div class="sd-mxn"><b>' + esc(c.name) + ' <span style="font-weight:700;font-size:var(--t1);">' + clientSearchBadge(info) + '</span></b><small>' + (l ? '마지막 거래 ' + fmtDate(l.date) + ' · ' + esc(l.productName || '') + ' ' + fmtNum(l.quantity) + esc(unitOf(l)) : '거래 기록 없음') + '</small></div></div>'
       + '<div class="sd-mxa"><button type="button" class="btn sm primary" data-action="crm-client" data-id="' + c.id + '">명세서 보기 (기간 선택)</button></div></div>';
   });
   if (list.length > 15) h += '<div class="hint" style="margin:0 2px 10px;">외 ' + (list.length - 15) + '곳 더 있어요. 이름을 더 자세히 넣어 보세요.</div>';
@@ -4272,7 +4321,8 @@ document.addEventListener('input', function(e){
     var cardB = isOtherPay(s) ? ' <span class="badge neutral"' + tcSty + '>' + esc(s.paymentMethod) + (s.cardOwner ? ' · ' + esc(s.cardOwner) : '') + (s.cardDirection ? ' · ' + (s.cardDirection === 'me-for-other' ? '내가 대신 결제 −' : '타인이 결제 +') : '') + '</span>' : '';
     var noteH = s.note ? '<div class="meta" style="white-space:pre-wrap; margin-top:2px;">📝 ' + esc(s.note) + '</div>' : '';
     var fzH = fzText(s.freezers) ? '<div class="meta" style="margin-top:2px;">❄ 냉동고 ' + esc(fzText(s.freezers)) + '</div>' : '';
-    noteH = fzH + noteH;
+    var pqH = prepayQtyLine(s) ? '<div class="meta prepay-qty-line"><b class="prepay-qty">' + esc(prepayQtyLine(s)) + '</b></div>' : '';
+    noteH = fzH + pqH + noteH;
     var staffB = s.deliveredBy ? ' <span class="badge neutral">직원 납품 · ' + esc(s.deliveredBy) + '</span> ' + (s.invoiceDone ? '<span class="badge success">계산서 발행</span>' : '<span class="badge danger">계산서 대기</span>') : '';
     return '<div class="row-item color-bar" style="--pc:'+productColor(s.productId)+'" data-action="edit-sale" data-id="'+s.id+'">'
       + '<div><div class="ttl">'+esc(saleClientLabel(s))+roundBadge(s)+recvTag(s.clientId)+'</div>'
@@ -4323,6 +4373,7 @@ document.addEventListener('input', function(e){
   function openClientPickPopup(query){
     state.cpQuery = query || '';
     var list = clientMatches(state.cpQuery).filter(function(c){ return !c.isInternal; });
+    var im = clientInfoMap();
     var rows = list.map(function(c){ return { c: c, l: lastSaleOf(c.id) }; });
     rows.sort(function(a, b){ if (a.l && b.l) return a.l.date < b.l.date ? 1 : -1; if (a.l) return -1; if (b.l) return 1; return (a.c.name || '').localeCompare(b.c.name || '', 'ko'); });
     rows = rows.slice(0, 40);
@@ -4330,8 +4381,9 @@ document.addEventListener('input', function(e){
     if (!rows.length) h += '<div class="empty">일치하는 거래처가 없어요.</div>';
     rows.forEach(function(r){
       var l = r.l;
-      h += '<div style="padding:10px 0; border-bottom:1px solid var(--border);"><div style="font-weight:800; font-size:var(--t3);">' + esc(r.c.name) + recvTag(r.c.id) + '</div>'
-        + (l ? '<div class="meta" style="margin:2px 0 6px;">최근 ' + fmtDate(l.date) + ' · ' + esc(l.productName || '') + ' ' + fmtNum(l.quantity) + esc(unitOf(l)) + (l.serviceQty > 0 ? ' (서비스 ' + fmtNum(l.serviceQty) + ')' : '') + ' · ' + esc(l.paymentMethod || '') + (state.showMoney ? ' · ' + won(l.saleAmount || 0) : '') + '</div>' : '<div class="meta" style="margin:2px 0 6px;">판매 기록 없음</div>')
+      h += '<div style="padding:10px 0; border-bottom:1px solid var(--border);"><div style="font-weight:800; font-size:var(--t3);display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;"><span>' + esc(r.c.name) + '</span><span style="font-weight:700;font-size:var(--t1);">' + clientSearchBadge(im[r.c.id] || null) + '</span></div>'
+        + (l ? '<div class="meta" style="margin:2px 0 2px;">최근 ' + fmtDate(l.date) + ' · ' + esc(l.productName || '') + ' ' + fmtNum(l.quantity) + esc(unitOf(l)) + (l.serviceQty > 0 ? ' (서비스 ' + fmtNum(l.serviceQty) + ')' : '') + ' · ' + esc(l.paymentMethod || '') + (state.showMoney ? ' · ' + won(l.saleAmount || 0) : '') + '</div>' : '<div class="meta" style="margin:2px 0 2px;">판매 기록 없음</div>')
+        + (l && prepayQtyLine(l) ? '<div class="meta" style="margin:0 0 4px;"><b class="prepay-qty">' + esc(prepayQtyLine(l)) + '</b></div>' : '')
         + '<div class="quick-row" style="margin:0;"><button type="button" class="btn sm primary" data-m="cp-select" data-id="' + r.c.id + '">선택</button>' + (l ? '<button type="button" class="btn sm" data-m="cp-copy" data-id="' + l.id + '">📋 오늘로 바로 복사</button>' : '') + '</div></div>';
     });
     h += '</div><div class="btn-row" style="margin-top:10px;"><button type="button" class="btn" data-m="cp-new">＋ 새 거래처 등록</button><button type="button" class="btn" data-m="close">닫기</button></div>';
@@ -4468,20 +4520,70 @@ document.addEventListener('input', function(e){
     if (form.id === 'sale-form') (state.basket || []).forEach(function(l){ tot += draftTotalFor(cid, l.category, l.productName, pm, dt, (l.quantity || 0) * (l.unitPrice || 0)); });
     return tot;
   }
+  /* ---- 일부 선결제: 수량(통) ↔ 금액 양방향 ---- */
+  function prepayLineInfo(form){
+    var qty = parseFloat(form.quantity && form.quantity.value) || 0, up = parseFloat(form.unitPrice && form.unitPrice.value) || 0;
+    var cid = form.clientId ? form.clientId.value : '', cat = form.category ? form.category.value : '', pm = form.paymentMethod ? form.paymentMethod.value : '', dt = form.date ? form.date.value : '';
+    var prod = (form.productId && productById(form.productId.value)) || null, pn = prod ? prod.name : '';
+    var lines = [];
+    if (qty > 0 && up > 0) lines.push({ qty: qty, unit: unitOf({ unit: prod ? prod.unit : '', category: cat }) || '통', name: pn, total: draftTotalFor(cid, cat, pn, pm, dt, qty * up), current: true });
+    if (form.id === 'sale-form') (state.basket || []).forEach(function(l){
+      lines.push({ qty: l.quantity || 0, unit: l.unit || unitOf(l) || '통', name: l.productName, total: draftTotalFor(cid, l.category, l.productName, pm, dt, (l.quantity || 0) * (l.unitPrice || 0)) });
+    });
+    return lines;
+  }
+  function prepayAllocQty(lines, pre){
+    var rem = pre || 0, out = [];
+    for (var i = 0; i < lines.length; i++) {
+      var l = lines[i], lt = l.total || 0, alloc = Math.min(rem, lt); rem -= alloc;
+      var ut = (l.qty > 0 && lt > 0) ? lt / l.qty : 0;
+      out.push({ line: l, alloc: alloc, qty: (alloc > 0 && ut > 0) ? Math.min(l.qty, alloc / ut) : 0 });
+    }
+    return out;
+  }
+  function prepayQtySummaryText(lines, pre){
+    var al = prepayAllocQty(lines, pre), sum = {}, order = [];
+    lines.forEach(function(l){ var u = l.unit || '통'; if (!sum[u]) { sum[u] = { total: 0, pre: 0 }; order.push(u); } sum[u].total += l.qty || 0; });
+    al.forEach(function(a){ var u = a.line.unit || '통'; if (!sum[u]) { sum[u] = { total: 0, pre: 0 }; order.push(u); } sum[u].pre += a.qty; });
+    return order.map(function(u){ var x = sum[u]; return '총 ' + qtyUnitLabel(x.total, u) + ' · 선결제 ' + qtyUnitLabel(x.pre, u) + ' · 잔여 ' + qtyUnitLabel(Math.max(0, x.total - x.pre), u); }).join(' / ');
+  }
   function prepaySyncForm(form){
     if (!form) form = $('#sale-form');
     if (!form || !form.prepayAmt) return;
-    var total = Math.round(saleFormTotal(form));
+    var lines = prepayLineInfo(form);
+    var total = Math.round(lines.reduce(function(a, l){ return a + (l.total || 0); }, 0));
+    var single = lines.length === 1 ? lines[0] : null;
+    var qtyIn = form.prepayQty, unitLbl = form.querySelector('.prepay-unit'), approx = form.querySelector('.prepay-qty-approx'), sb = form.querySelector('.prepay-sum');
+    if (unitLbl) unitLbl.textContent = single ? single.unit : (lines.length > 1 ? '품목별' : '통');
+    var multiItem = (form.id === 'sale-form' && (state.basket || []).length > 0) || lines.length > 1;
+    if (qtyIn) { qtyIn.disabled = multiItem; qtyIn.placeholder = multiItem ? '금액으로 입력' : '0'; }
     var pre = Math.max(0, Math.round(parseFloat(form.prepayAmt.value) || 0));
+    if (form._preSrc === 'qty' && single && qtyIn) {
+      var q = Math.max(0, parseFloat(qtyIn.value) || 0);
+      if (q > single.qty) q = single.qty;
+      pre = prepayQtyToAmount(q, total, single.qty);
+      form.prepayAmt.value = pre > 0 ? pre : '';
+    } else if (form._preSrc === 'amt' && single && qtyIn) {
+      var qd = prepayAmountToQty(pre, total, single.qty);
+      if (document.activeElement !== qtyIn) qtyIn.value = qd > 0 ? (Math.round(qd * 10) / 10) : '';
+    } else if (form._preSrc === 'qty' && multiItem) {
+      /* 품목이 여러 개면 선결제는 품목 순서대로 차감하므로 수량칸은 금액 입력만 받아요 */
+      form._preSrc = 'amt';
+    }
     var cap = Math.min(pre, total);
+    if (approx) {
+      var qv = cap > 0 && single && single.qty > 0 ? prepayAmountToQty(cap, total, single.qty) : 0;
+      approx.textContent = qv > 0 ? qtyUnitLabel(qv, single.unit) : '';
+    }
     var extra = form.querySelector('.prepay-extra'); if (extra) extra.style.display = cap > 0 ? '' : 'none';
     var rsw = form.querySelector('input[name=recvSw]');
     if (total > 0 && pre > 0 && pre < total) { form.receivableStatus.value = '미수금'; if (rsw) rsw.checked = true; }
     else if (total > 0 && pre >= total) { form.receivableStatus.value = '완료'; if (rsw) rsw.checked = false; }
     var rem = Math.max(0, total - cap);
-    var sb = form.querySelector('.prepay-sum');
     if (sb) {
-      var h = '<div class="ps-row"><span>총액</span><b>' + won(total) + '</b></div>';
+      var h = '';
+      if (lines.length && total > 0) h += '<div class="ps-qty">' + esc(prepayQtySummaryText(lines, cap)) + '</div>';
+      h += '<div class="ps-row"><span>총액</span><b>' + won(total) + '</b></div>';
       if (cap > 0) h += '<div class="ps-row pre"><span>선결제</span><b>− ' + won(cap) + '</b></div>';
       h += '<div class="ps-row rem' + (rem > 0 ? ' due' : '') + '"><span>남은 미수</span><b>' + won(rem) + '</b></div>';
       if (pre > total && total > 0) h += '<div class="ps-hint">총액보다 커요 — 총액 ' + won(total) + '까지만 선결제로 잡혀요.</div>';
@@ -4491,10 +4593,25 @@ document.addEventListener('input', function(e){
     }
   }
   document.addEventListener('click', function(e){
+    var stp = e.target && e.target.closest ? e.target.closest('[data-action="prepay-qty-step"]') : null;
+    if (stp) {
+      var fs = stp.closest('form') || $('#sale-form'); if (!fs || !fs.prepayQty) return;
+      if (fs.prepayQty.disabled) { toast('품목이 여러 개면 선결제 금액(원)으로 넣어 주세요. 품목 순서대로 차감돼요.'); return; }
+      var linesS = prepayLineInfo(fs), one = linesS.length === 1 ? linesS[0] : null;
+      var baseQ = fs._preSrc === 'qty' ? (parseFloat(fs.prepayQty.value) || 0) : Math.round(parseFloat(fs.prepayQty.value) || 0);
+      var nq = Math.max(0, baseQ + (Number(stp.dataset.n) || 0));
+      if (one && nq > one.qty) nq = one.qty;
+      fs._preSrc = 'qty'; fs.prepayQty.value = nq > 0 ? nq : '';
+      prepaySyncForm(fs);
+      if (fs.id === 'edit-sale-form') recalcEditSale();
+      return;
+    }
     var el = e.target && e.target.closest ? e.target.closest('[data-action="prepay-q"],[data-action="eprepay-q"]') : null; if (!el) return;
     var f = el.closest('form') || $('#sale-form'); if (!f || !f.prepayAmt) return;
     var total = Math.round(saleFormTotal(f)), q = el.dataset.q;
     f.prepayAmt.value = q === 'clear' ? '' : (q === 'all' ? total : Math.round(total / 2));
+    f._preSrc = q === 'clear' ? null : 'amt';
+    if (q === 'clear' && f.prepayQty) f.prepayQty.value = '';
     prepaySyncForm(f);
     if (f.id === 'edit-sale-form') recalcEditSale();
   });
@@ -4541,7 +4658,9 @@ document.addEventListener('input', function(e){
     html += recvSwitchHtml(DEFAULT_PAYMENT_STATUS[PAYMENT_METHODS[0]] || '완료');
     html += '<div class="card xp-teal prepay-box" style="margin:8px 0;">'
          + '<div style="font-weight:800; font-size:var(--t2);">💰 일부 선결제 <span class="meta" style="font-weight:500;">(미리 받은 금액)</span></div>'
-         + '<div class="hint" style="margin:2px 0 6px;">일부만 먼저 받았다면 금액을 넣으세요. 빼고 남은 돈은 미수금으로 남아요.</div>'
+         + '<div class="hint" style="margin:2px 0 6px;">수량(통)이나 금액 중 편한 쪽을 넣으면 다른 쪽이 자동으로 맞춰져요. 빼고 남은 돈·수량은 미수금으로 남아요.</div>'
+         + '<label class="field"><span style="display:flex;justify-content:space-between;gap:6px;align-items:baseline;"><span>선결제 수량(<span class="prepay-unit">통</span>)</span><span class="meta prepay-qty-approx"></span></span>'
+         + '<div class="quick-row" style="margin:2px 0 0;flex-wrap:nowrap;"><button type="button" class="btn sm" data-action="prepay-qty-step" data-n="-1" aria-label="선결제 수량 줄이기">−</button><input type="number" inputmode="decimal" min="0" step="0.1" name="prepayQty" placeholder="0" value="" style="flex:1;min-width:0;text-align:center;"><button type="button" class="btn sm" data-action="prepay-qty-step" data-n="1" aria-label="선결제 수량 늘리기">＋</button></div></label>'
          + '<label class="field">선결제 금액(원)<input type="number" inputmode="numeric" min="0" step="1" name="prepayAmt" placeholder="0" value=""></label>'
          + '<div class="quick-row" style="margin:0 0 8px;"><button type="button" class="btn sm" data-action="prepay-q" data-q="half">절반</button><button type="button" class="btn sm" data-action="prepay-q" data-q="all">전액</button><button type="button" class="btn sm" data-action="prepay-q" data-q="clear">없음</button></div>'
          + '<div class="prepay-extra" id="prepay-extra" style="display:none;">'
@@ -4883,7 +5002,10 @@ document.addEventListener('input', function(e){
           if (x[0] === '미수장부') sw += swB('ledgerDone', ['✅ 미수장부','◐ 미수장부','미수장부']);
           if (C2.recs.some(needsInvoice)) sw += swB('invoiceDone', ['✅ 계산서','◐ 계산서','계산서']);
           sw += swB('reportDone', ['✅ 보고서','◐ 보고서','보고서']);
-          h += '<div style="'+rw+' align-items:center; padding-bottom:0; cursor:pointer;"'+at('client', x[0], ck)+'><span style="min-width:0;">'+esc(C2.name)+(C2.nth ? ' <span class="nth-badge">'+C2.nth+'</span>' : '')+recvTag(C2.recs[0] && C2.recs[0].clientId)+ownTag(C2.recs[0])+'</span><b style="'+mono+'">'+qs(C2.q, C2.sv, P.unit)+' ›</b></div><div style="display:flex; flex-wrap:wrap; gap:6px; padding:2px 2px 8px 18px;">'+sw+'</div>';
+          var preRecs = C2.recs.filter(function(r){ return prepaidApplied(r) > 0; });
+          h += '<div style="'+rw+' align-items:center; padding-bottom:0; cursor:pointer;"'+at('client', x[0], ck)+'><span style="min-width:0;">'+esc(C2.name)+(C2.nth ? ' <span class="nth-badge">'+C2.nth+'</span>' : '')+recvTag(C2.recs[0] && C2.recs[0].clientId)+(C2.recs.some(isPartialPrepay) ? ' <span class="badge oil">일부 선결제</span>' : '')+ownTag(C2.recs[0])+'</span><b style="'+mono+'">'+qs(C2.q, C2.sv, P.unit)+' ›</b></div>'
+            + (preRecs.length ? '<div class="meta prepay-qty-line" style="padding:0 2px 2px 18px;"><b class="prepay-qty">' + preRecs.map(function(r){ return esc(prepayQtyLine(r)); }).filter(Boolean).join(' / ') + '</b></div>' : '')
+            + '<div style="display:flex; flex-wrap:wrap; gap:6px; padding:2px 2px 8px 18px;">'+sw+'</div>';
         });
       });
     });
@@ -4905,7 +5027,7 @@ document.addEventListener('input', function(e){
       var C = by[ck], lines = {}, lo = [], pays = {}, nthC = lbNth(C.recs);
       C.recs.slice().sort(function(a, b){ return (a.createdAt || 0) - (b.createdAt || 0); }).forEach(function(s){
         var k = s.id;
-        if (!lines[k]) { lines[k] = { name: s.productName || '기타', unit: unitOf(s), pay: payLabel(s), own: ownTag(s), nth: nthC(s), q: 0, sv: 0, a: 0 }; lo.push(k); }
+        if (!lines[k]) { lines[k] = { name: s.productName || '기타', unit: unitOf(s), pay: payLabel(s), own: ownTag(s), nth: nthC(s), q: 0, sv: 0, a: 0, s: s }; lo.push(k); }
         lines[k].a += s.saleAmount || 0; lines[k].q += s.quantity || 0; lines[k].sv += s.serviceQty || 0; pays[s.paymentMethod || ''] = 1;
       });
       var stF = function(f){ var n = C.recs.filter(function(r){ return f === 'mijang' ? isMJ(r) : r[f]; }).length; return n === C.recs.length ? 'on' : (n ? 'half' : ''); };
@@ -4916,8 +5038,9 @@ document.addEventListener('input', function(e){
       if (hasT) sw += swB('invoiceDone', ['✅ 계산서','◐ 계산서','계산서']);
       sw += swB('reportDone', ['✅ 보고서','◐ 보고서','보고서']);
       var qs = function(q, sv, u){ return (q > 0 || !(sv > 0) ? fmtNum(q) + esc(u) : '') + (sv > 0 ? (q > 0 ? ' · ' : '') + '서비스 ' + fmtNum(sv) + esc(u) : ''); };
-      return '<div class="cc"><div class="cc-h" style="cursor:pointer;" data-action="lb-detail" data-bid="' + bid + '" data-mode="client" data-a="*" data-b="' + esc(ck) + '"><span>' + esc(C.name) + (C.recs.length > 1 ? ' <span class="mod-badge">' + C.recs.length + '건</span>' : '') + recvTag(C.recs[0] && C.recs[0].clientId) + '</span><span class="meta">자세히 ›</span></div>'
-        + lo.map(function(k){ var L = lines[k]; return '<div class="cc-l"><span>' + (L.nth ? '<span class="nth-badge">' + L.nth + '</span> ' : '') + esc(L.name) + ' <span class="meta">' + esc(L.pay) + '</span>' + L.own + '</span><b>' + qs(L.q, L.sv, L.unit) + (state.showMoney ? ' · ' + won(L.a) : '') + '</b></div>'; }).join('')
+      var anyPre = C.recs.some(isPartialPrepay), anyDone = C.recs.some(function(r){ return isPrepaidDone(r) && !isPartialPrepay(r); });
+      return '<div class="cc"><div class="cc-h" style="cursor:pointer;" data-action="lb-detail" data-bid="' + bid + '" data-mode="client" data-a="*" data-b="' + esc(ck) + '"><span>' + esc(C.name) + (C.recs.length > 1 ? ' <span class="mod-badge">' + C.recs.length + '건</span>' : '') + recvTag(C.recs[0] && C.recs[0].clientId) + (anyPre ? ' <span class="badge oil">일부 선결제</span>' : (anyDone ? ' <span class="badge oil">선결제 완납</span>' : '')) + '</span><span class="meta">자세히 ›</span></div>'
+        + lo.map(function(k){ var L = lines[k]; var ql = L.s ? prepayQtyLine(L.s) : ''; return '<div class="cc-l"><span>' + (L.nth ? '<span class="nth-badge">' + L.nth + '</span> ' : '') + esc(L.name) + ' <span class="meta">' + esc(L.pay) + '</span>' + L.own + '</span><b>' + qs(L.q, L.sv, L.unit) + (state.showMoney ? ' · ' + won(L.a) : '') + '</b></div>' + (ql ? '<div class="meta prepay-qty-line" style="padding:0 2px 4px 2px;"><b class="prepay-qty">' + esc(ql) + '</b></div>' : ''); }).join('')
         + '<div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:8px;">' + sw + '</div></div>';
     }).join('');
   }
@@ -5462,8 +5585,11 @@ document.addEventListener('input', function(e){
     h += recvSwitchHtml(s.receivableStatus, s.payerName);
     (function(){
       var pp0 = Math.min(prepaidOf(s), Math.round(vatOf(s).total));
+      var pq0 = pp0 > 0 ? Math.round(prepaidQtyOf(s) * 10) / 10 : 0;
       h += '<div class="card xp-teal prepay-box" style="margin:8px 0;">'
         + '<div style="font-weight:800; font-size:var(--t2);">💰 일부 선결제 <span class="meta" style="font-weight:500;">(미리 받은 금액)</span></div>'
+        + '<label class="field"><span style="display:flex;justify-content:space-between;gap:6px;align-items:baseline;"><span>선결제 수량(<span class="prepay-unit">' + esc(unitOf(s) || '통') + '</span>)</span><span class="meta prepay-qty-approx"></span></span>'
+        + '<div class="quick-row" style="margin:2px 0 0;flex-wrap:nowrap;"><button type="button" class="btn sm" data-action="prepay-qty-step" data-n="-1" aria-label="선결제 수량 줄이기">−</button><input type="number" inputmode="decimal" min="0" step="0.1" name="prepayQty" value="' + (pq0 > 0 ? pq0 : '') + '" placeholder="0" style="flex:1;min-width:0;text-align:center;"><button type="button" class="btn sm" data-action="prepay-qty-step" data-n="1" aria-label="선결제 수량 늘리기">＋</button></div></label>'
         + '<label class="field">선결제 금액(원)<input type="number" inputmode="numeric" min="0" step="1" name="prepayAmt" value="' + (pp0 > 0 ? pp0 : '') + '" placeholder="0"></label>'
         + '<div class="quick-row" style="margin:0 0 8px;"><button type="button" class="btn sm" data-action="eprepay-q" data-q="half">절반</button><button type="button" class="btn sm" data-action="eprepay-q" data-q="all">전액</button><button type="button" class="btn sm" data-action="eprepay-q" data-q="clear">없음</button></div>'
         + '<div class="prepay-extra" id="e-prepay-extra"><div class="fgl">선결제 수단</div>' + radioGroupHtml('prepayMethod', PREPAY_METHODS, s.prepaidMethod || '현금')
@@ -5481,6 +5607,8 @@ document.addEventListener('input', function(e){
     h += '<button type="button" class="btn danger block" data-m="delete-sale" data-id="'+s.id+'">이 판매 기록 삭제</button>';
     h += '</form>';
     openModal(h);
+    var ef0 = $('#edit-sale-form');
+    if (ef0) ef0._preSrc = (s.prepaidQty != null && s.prepaidQty !== '' && Number(s.prepaidQty) > 0) ? 'qty' : (prepaidOf(s) > 0 ? 'amt' : null);
     recalcEditSale();
   }
 
@@ -5520,7 +5648,9 @@ document.addEventListener('input', function(e){
       var editDate = form.date.value || (old && old.date) || todayStr();
       var newTotal = Math.round(draftTotalFor(clientId, form.category.value, productName, form.paymentMethod.value, editDate, qty * up));
       var preRaw2 = Math.max(0, Math.round(parseFloat(form.prepayAmt ? form.prepayAmt.value : 0) || 0));
+      var preQtyRaw2 = Math.max(0, parseFloat(form.prepayQty ? form.prepayQty.value : 0) || 0);
       var pre = Math.min(preRaw2, newTotal);
+      if (form._preSrc === 'qty' && preQtyRaw2 > 0) pre = Math.min(newTotal, prepayQtyToAmount(preQtyRaw2, newTotal, qty));
       var st = form.receivableStatus.value;
       if (pre > 0 && pre < newTotal) st = '미수금'; else if (pre >= newTotal && newTotal > 0) st = '완료';
       var oldPre = old ? prepaidOf(old) : 0;
@@ -5529,6 +5659,11 @@ document.addEventListener('input', function(e){
       if (st === '완료') newPaid = newTotal;
       else if (newTotal > 0 && pre + later >= newTotal) { st = '완료'; newPaid = newTotal; }
       else newPaid = Math.min(newTotal, pre + later);
+      var preQtySave = 0;
+      if (pre > 0 && qty > 0 && newTotal > 0) {
+        preQtySave = (form._preSrc === 'qty' && preQtyRaw2 > 0) ? Math.min(qty, preQtyRaw2) : prepayAmountToQty(pre, newTotal, qty);
+        preQtySave = Math.round(Math.min(qty, Math.max(0, preQtySave)) * 100) / 100;
+      }
       await state.db.collection('sales').doc(id).update({
         date: editDate,
         clientId: clientId,
@@ -5548,6 +5683,7 @@ document.addEventListener('input', function(e){
         paidDate: (st === '완료' && old && old.receivableStatus === '미수금') ? todayStr() : ((st === '미수금' && old && old.receivableStatus === '완료') ? '' : ((old && old.paidDate) || '')),
         paid: newPaid,
         prepaidAmount: pre,
+        prepaidQty: preQtySave,
         prepaidMethod: pre > 0 ? ((form.prepayMethod && form.prepayMethod.value) || '현금') : '',
         prepaidDate: pre > 0 ? ((form.prepayDate && form.prepayDate.value) || editDate) : '',
         prepaidMemo: pre > 0 && form.prepayMemo ? form.prepayMemo.value.trim() : '',
@@ -5574,25 +5710,46 @@ document.addEventListener('input', function(e){
     if (!q) { box.innerHTML = ''; return; }
     var ql = q.toLowerCase();
     var ids = {};
-    clientMatches(q).forEach(function(c){ ids[c.id] = 1; });
-    var list = state.sales.filter(function(s){
+    clientMatches(q).forEach(function(c){ if (!c.isInternal) ids[c.id] = 1; });
+    var all = state.sales.filter(function(s){
       if (isFactorySale(s)) return false;
       return !!ids[s.clientId] || saleClientLabel(s).toLowerCase().indexOf(ql) !== -1;
     }).sort(function(a, b){ if (a.date !== b.date) return a.date < b.date ? 1 : -1; return (b.createdAt || 0) - (a.createdAt || 0); });
-    var seen = {}, rows = [];
-    list.forEach(function(s){
-      var key = [s.clientId || saleClientLabel(s), s.productId || s.productName, s.quantity, s.serviceQty || 0, s.paymentMethod].join('|');
-      if (seen[key]) return; seen[key] = 1; rows.push(s);
-    });
-    rows = rows.slice(0, 8);
-    if (!rows.length) { box.innerHTML = ''; return; }
-    var h = '<div style="margin:2px 0 8px;"><div class="meta" style="margin-bottom:6px;">"' + esc(q) + '" 최근 기록 · <b>누르면 수량만 입력하고 바로 저장돼요</b> (단가·품목·결제방식은 동일)</div>';
-    rows.forEach(function(s){
-      h += '<button type="button" data-action="qc-copy" data-id="' + s.id + '" style="display:block; width:100%; text-align:left; margin:0 0 6px; padding:10px 12px; border:1px solid var(--border); border-radius:10px; background:transparent; color:inherit; font:inherit;">'
-        + '<div style="font-weight:800; font-size:var(--t3);">📋 ' + esc(saleClientLabel(s)) + '</div>'
-        + '<div class="meta" style="margin-top:2px;">' + fmtDate(s.date) + ' · ' + esc(s.productName || '') + ' ' + fmtNum(s.quantity) + esc(unitOf(s)) + (s.serviceQty > 0 ? ' (서비스 ' + fmtNum(s.serviceQty) + ')' : '') + ' · ' + esc(payLabel(s)) + (state.showMoney ? ' · ' + won(s.saleAmount || 0) : '') + '</div></button>';
-    });
-    box.innerHTML = h + '</div>';
+    if (!all.length) { box.innerHTML = ''; return; }
+    var im = clientInfoMap();
+    var h = '';
+    if (!state.qcAll) {
+      /* 기본: 검색에 맞는 거래처마다 가장 최근 1건 + 현재 상태 배지(미수금 / 일부 선결제 / 완납) */
+      var seenC = {}, one = [];
+      all.forEach(function(s){ var k = s.clientId || saleClientLabel(s); if (seenC[k]) return; seenC[k] = 1; one.push(s); });
+      h += '<div style="margin:2px 0 8px;"><div class="meta" style="margin-bottom:6px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;">"' + esc(q) + '" 검색 · 거래처 <b>' + one.length + '</b>곳 · <b>거래처마다 최근 1건</b>'
+        + '<button type="button" class="btn sm" data-action="qc-all" style="min-height:34px;">전체 내역 ' + all.length + '건</button></div>';
+      one.forEach(function(s){
+        var info = im[s.clientId] || null;
+        h += '<button type="button" data-action="qc-copy" data-id="' + s.id + '" style="display:block; width:100%; text-align:left; margin:0 0 6px; padding:10px 12px; border:1px solid var(--border); border-radius:10px; background:transparent; color:inherit; font:inherit;">'
+          + '<div style="display:flex; justify-content:space-between; gap:6px; flex-wrap:wrap; align-items:baseline;"><b style="font-size:var(--t3);">📋 ' + esc(saleClientLabel(s)) + '</b><span style="font-weight:700; font-size:var(--t1); display:flex; gap:4px; flex-wrap:wrap;">' + clientSearchBadge(info) + '</span></div>'
+          + '<div class="meta" style="margin-top:2px;">최근 ' + fmtDate(s.date) + ' · ' + esc(s.productName || '') + ' ' + fmtNum(s.quantity) + esc(unitOf(s)) + (s.serviceQty > 0 ? ' (서비스 ' + fmtNum(s.serviceQty) + ')' : '') + ' · ' + esc(payLabel(s)) + (state.showMoney ? ' · ' + won(s.saleAmount || 0) : '') + '</div>'
+          + (prepayQtyLine(s) ? '<div class="meta prepay-qty-line"><b class="prepay-qty">' + esc(prepayQtyLine(s)) + '</b></div>' : '')
+          + '</button>';
+      });
+      h += '<div class="meta" style="margin:0 2px 8px;">누르면 그 거래처 최근 기록으로 수량만 입력하고 바로 저장돼요 · 다른 내역은 「전체 내역」으로</div></div>';
+    } else {
+      var seen = {}, rows = [];
+      all.forEach(function(s){
+        var key = [s.clientId || saleClientLabel(s), s.productId || s.productName, s.quantity, s.serviceQty || 0, s.paymentMethod].join('|');
+        if (seen[key]) return; seen[key] = 1; rows.push(s);
+      });
+      rows = rows.slice(0, 30);
+      h += '<div style="margin:2px 0 8px;"><div class="meta" style="margin-bottom:6px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;">"' + esc(q) + '" 전체 내역 ' + all.length + '건 · <b>누르면 수량만 입력하고 바로 저장돼요</b> (단가·품목·결제방식은 동일)'
+        + '<button type="button" class="btn sm primary" data-action="qc-all" data-v="0" style="min-height:34px;">거래처별 최근 1건</button></div>';
+      rows.forEach(function(s){
+        h += '<button type="button" data-action="qc-copy" data-id="' + s.id + '" style="display:block; width:100%; text-align:left; margin:0 0 6px; padding:10px 12px; border:1px solid var(--border); border-radius:10px; background:transparent; color:inherit; font:inherit;">'
+          + '<div style="font-weight:800; font-size:var(--t3);">📋 ' + esc(saleClientLabel(s)) + '</div>'
+          + '<div class="meta" style="margin-top:2px;">' + fmtDate(s.date) + ' · ' + esc(s.productName || '') + ' ' + fmtNum(s.quantity) + esc(unitOf(s)) + (s.serviceQty > 0 ? ' (서비스 ' + fmtNum(s.serviceQty) + ')' : '') + ' · ' + esc(payLabel(s)) + (state.showMoney ? ' · ' + won(s.saleAmount || 0) : '') + '</div></button>';
+      });
+      h += '</div>';
+    }
+    box.innerHTML = h;
   }
   /* 최근 기록을 누르면 저장하지 않고 입력칸에 그대로 채워 주고, 수량칸으로 이동 (수량·서비스·냉동고 수량은 비움) */
   function fillSaleFromRecent(id){
@@ -5625,7 +5782,7 @@ document.addEventListener('input', function(e){
     if (form.staffSw) { form.staffSw.checked = !!s.deliveredBy; if (form.deliveredBy) form.deliveredBy.value = s.deliveredBy || ''; if (form.invoiceDone) form.invoiceDone.checked = false; var sub = form.querySelector('.sw-sub'); if (sub) sub.style.display = s.deliveredBy ? '' : 'none'; }
     if (form.note) form.note.value = s.note || '';
     if (form.payerName) form.payerName.value = s.payerName || '';
-    if (form.prepayAmt) form.prepayAmt.value = ''; if (form.prepayMemo) form.prepayMemo.value = '';
+    if (form.prepayAmt) form.prepayAmt.value = ''; if (form.prepayQty) form.prepayQty.value = ''; if (form.prepayMemo) form.prepayMemo.value = ''; form._preSrc = null;
     state.basket = [];
     var bb = $('#basket-box'); if (bb) bb.innerHTML = basketHtml();
     var box = $('#client-q-recent'); if (box) box.innerHTML = '';
@@ -5864,7 +6021,7 @@ document.addEventListener('input', function(e){
     if (t.id === 'pay-method') { payCardSync(); return; }
     if (t.id === 'rc-method') { rcCardSync(); return; }
     var form = t.closest('#edit-sale-form'); if (!form) return;
-    if (t.name === 'recvSw') { form.receivableStatus.value = t.checked ? '미수금' : '완료'; if (!t.checked && form.prepayAmt && form.prepayAmt.value) form.prepayAmt.value = ''; prepaySyncForm(form); return; }
+    if (t.name === 'recvSw') { form.receivableStatus.value = t.checked ? '미수금' : '완료'; if (!t.checked && form.prepayAmt && form.prepayAmt.value) { form.prepayAmt.value = ''; if (form.prepayQty) form.prepayQty.value = ''; form._preSrc = null; } prepaySyncForm(form); return; }
     if (t.name === 'mijang') { if (t.checked) { form.receivableStatus.value = '미수금'; var rs3 = form.querySelector('input[name=recvSw]'); if (rs3) rs3.checked = true; } return; }
     if (t.name === 'staffSw') { staffSwSync(form); return; }
     if (t.name === 'paymentMethod') { var ecb = $('#e-card-box'); if (ecb) ecb.style.display = isOtherName(t.value) ? 'block' : 'none'; recalcEditSale(); return; }
@@ -5882,7 +6039,9 @@ document.addEventListener('input', function(e){
     if (t.id === 'ft-date') { var fh = $('#ft-today'); if (fh) fh.textContent = ftToday(t.value) ? '이 날 이미 입력: ' + ftToday(t.value) : ''; return; }
     if (t.closest('#tax-form')) { if (t.id === 'tx-to' && !state.taxIssueEdited) { var ii = $('#tx-issue'); if (ii) ii.value = t.value; } if (t.id === 'tx-issue') state.taxIssueEdited = true; if (t.id !== 'tx-text') taxRefresh(); return; }
     if (t.closest('#edit-sale-form') && /^fz[123]$/.test(t.name)) { fzApplySum(t.closest('form')); recalcEditSale(); }
-    if (t.closest('#edit-sale-form') && ['quantity','unitPrice','purchasePrice','prepayAmt'].indexOf(t.name) !== -1) recalcEditSale();
+    if (t.closest('#edit-sale-form') && t.name === 'prepayAmt') t.closest('form')._preSrc = 'amt';
+    if (t.closest('#edit-sale-form') && t.name === 'prepayQty') t.closest('form')._preSrc = 'qty';
+    if (t.closest('#edit-sale-form') && ['quantity','unitPrice','purchasePrice','prepayAmt','prepayQty'].indexOf(t.name) !== -1) recalcEditSale();
   }
   function onModalSubmit(e){
     e.preventDefault();
@@ -5967,12 +6126,15 @@ document.addEventListener('input', function(e){
 
   function clientListHtml(list){
     if (list.length === 0) return '<div class="empty">등록된 거래처가 없어요.</div>';
+    var im = clientInfoMap();
     return list.map(function(c){
       var st = clientStats(c.id);
-      var bad = st.receivable > 0;
+      var bad = st.receivable > 0, info = im[c.id] || null, ls = info && info.last;
+      var stTxt = info && info.partialCnt > 0 ? '일부 선결제 · 잔액 ' + won(info.debt) + (function(){ var qs = Object.keys(info.partialQty).filter(function(u){ return info.partialQty[u] > 0; }).map(function(u){ return qtyUnitLabel(info.partialQty[u], u); }).join(' · '); return qs ? ' · 잔여 ' + qs : ''; })()
+        : (bad ? '미수 ' + won(st.receivable) : (info && info.hasPre ? '선결제 완납' : '미수 없음'));
       return '<div class="row-item sd-crow' + (state.selectedClientId === c.id ? ' sel' : '') + '" data-action="open-client" data-id="'+c.id+'">' + sdAvatar(c.name)
-        + '<div class="sd-ob"><b>'+esc(c.name)+(c.isInternal?' <span class="badge neutral">내부</span>':'')+'</b><small>거래 '+st.count+'건'+(st.lastDate ? ' · 최근 '+fmtDate(st.lastDate) : '')+'</small></div>'
-        + '<div class="sd-oa"><b>'+won(st.saleAmount)+'</b><span class="sd-st '+(bad ? 'bad' : 'ok')+'">'+(bad ? '미수 '+won(st.receivable) : '미수 없음')+'</span></div></div>';
+        + '<div class="sd-ob"><b>'+esc(c.name)+(c.isInternal?' <span class="badge neutral">내부</span>':'')+'</b><small>거래 '+st.count+'건'+(ls ? ' · 최근 '+fmtDate(ls.date)+' '+esc(ls.productName||'')+' '+fmtNum(ls.quantity)+esc(unitOf(ls))+(state.showMoney ? ' · '+won(ls.saleAmount||0) : '') : (st.lastDate ? ' · 최근 '+fmtDate(st.lastDate) : ''))+'</small></div>'
+        + '<div class="sd-oa"><b>'+won(st.saleAmount)+'</b><span class="sd-st '+(bad ? 'bad' : 'ok')+'">'+esc(stTxt)+'</span></div></div>';
     }).join('');
   }
 
@@ -6546,6 +6708,7 @@ document.addEventListener('input', function(e){
     if ((el = e.target.closest('[data-action="cq-open-input"]'))) { var sf = $('#sale-form'); openClientQuick(sf && sf.clientId ? sf.clientId.value : '', null); return; }
     if ((el = e.target.closest('[data-action="mj-open"]'))) { openMijeom(el.dataset.id); return; }
     if ((el = e.target.closest('[data-action="qc-copy"]'))) { openQtyPopup(el.dataset.id); return; }
+    if ((el = e.target.closest('[data-action="qc-all"]'))) { state.qcAll = el.dataset.v === '0' ? false : !state.qcAll; renderQuickRecent(($('#client-q') || {}).value || ''); return; }
     if ((el = e.target.closest('[data-action="open-client-pick"]'))) { var cq0 = $('#client-q'); openClientPickPopup(cq0 ? cq0.value : ''); return; }
     if ((el = e.target.closest('label.rchip')) && el.querySelector('input[name="stock-prod"]')) { e.preventDefault(); state.stockSel = el.querySelector('input').value; state.stockPop = true; render(); return; }
     if ((el = e.target.closest('[data-action="oil-copy"]'))) { copySaleFlow(el.dataset.id); return; }
@@ -6872,7 +7035,7 @@ document.addEventListener('input', function(e){
     if (t.id === 'stock-date') { state.stockDate = t.value || todayStr(); render(); return; }
     if (t.dataset && (t.dataset.fz === 'from' || t.dataset.fz === 'to')) { var fti = t.parentNode ? t.parentNode.querySelector('[data-fz="' + t.dataset.fz + 'Text"]') : null; if (fti) { fti.style.display = t.value === '__new' ? '' : 'none'; if (t.value === '__new') fti.focus(); } return; }
     if (t.dataset && t.dataset.sf) { var sr = t.closest('.stock-row'); if (sr) { updateStockRow(sr); saveStockRow(sr); } return; }
-    if (t.name === 'recvSw' && t.closest('#sale-form')) { var rsf = t.closest('form'); rsf.receivableStatus.value = t.checked ? '미수금' : '완료'; if (!t.checked && rsf.prepayAmt && rsf.prepayAmt.value) rsf.prepayAmt.value = ''; prepaySyncForm(rsf); return; }
+    if (t.name === 'recvSw' && t.closest('#sale-form')) { var rsf = t.closest('form'); rsf.receivableStatus.value = t.checked ? '미수금' : '완료'; if (!t.checked && rsf.prepayAmt && rsf.prepayAmt.value) { rsf.prepayAmt.value = ''; if (rsf.prepayQty) rsf.prepayQty.value = ''; rsf._preSrc = null; } prepaySyncForm(rsf); return; }
     if (t.name === 'staffSw' && t.closest('#sale-form')) { staffSwSync(t.closest('form')); return; }
     if (t.name === 'saleType' && t.closest('#sale-form')) { fzSync(t.closest('form')); return; }
     if (t.name === 'category' && t.closest('#sale-form')) {
@@ -6924,10 +7087,13 @@ document.addEventListener('input', function(e){
     if (t.dataset && t.dataset.sf) { var sr = t.closest('.stock-row'); if (sr) updateStockRow(sr); return; }
     if (t.closest('#sale-form')) {
       state.inputTouched = true;
-      if (/^fz[123]$/.test(t.name)) { fzApplySum(t.closest('form')); recalcInputForm(); }
+      var sfIn = t.closest('form');
+      if (/^fz[123]$/.test(t.name)) { fzApplySum(sfIn); recalcInputForm(); }
       if (t.name === 'unitPrice') t.dataset.manual = '1';
-      if (t.name === 'quantity') tierApply(t.closest('form'));
-      if (['quantity','unitPrice','purchasePrice','prepayAmt'].indexOf(t.name) !== -1) recalcInputForm();
+      if (t.name === 'quantity') tierApply(sfIn);
+      if (t.name === 'prepayAmt') sfIn._preSrc = 'amt';
+      if (t.name === 'prepayQty') sfIn._preSrc = 'qty';
+      if (['quantity','unitPrice','purchasePrice','prepayAmt','prepayQty'].indexOf(t.name) !== -1) recalcInputForm();
     }
     if (t.id === 'client-search') filterClientList(t.value);
     if (t.id === 'client-q') filterSaleClientOptions(t.value);
@@ -7099,7 +7265,9 @@ document.addEventListener('input', function(e){
       var lineTotals = lines.map(function(l){ return draftTotalFor(clientId, l.category, l.productName, pay0, date0, l.quantity * l.unitPrice); });
       var grandTotal = Math.round(lineTotals.reduce(function(a, b){ return a + b; }, 0));
       var preRaw = Math.max(0, Math.round(parseFloat(form.prepayAmt ? form.prepayAmt.value : 0) || 0));
+      var preQtyRaw = Math.max(0, parseFloat(form.prepayQty ? form.prepayQty.value : 0) || 0);
       var preSave = Math.min(preRaw, grandTotal);
+      if (lines.length === 1 && form._preSrc === 'qty' && preQtyRaw > 0) preSave = Math.min(grandTotal, prepayQtyToAmount(preQtyRaw, grandTotal, lines[0].quantity || 0));
       var preMethod = (form.prepayMethod && form.prepayMethod.value) || '현금';
       var preDate = (form.prepayDate && form.prepayDate.value) || date0;
       var preMemo = (form.prepayMemo && form.prepayMemo.value) ? form.prepayMemo.value.trim() : '';
@@ -7127,11 +7295,15 @@ document.addEventListener('input', function(e){
       if (base.vehicle) state.mvVehicle = base.vehicle;
       var prevRounds = isFactorySale(base) ? 0 : roundBatches(clientId, base.date).length;
       var now = Date.now();
-      var remPre = preSave;
+      var remPre = preSave, multiLine = lines.length > 1;
       for (var i = 0; i < lines.length; i++) {
         var l = lines[i], lt = lineTotals[i];
         var alloc = Math.min(remPre, lt); remPre -= alloc;
-        var linePre = alloc > 0 ? { prepaidAmount: alloc, prepaidMethod: preMethod, prepaidDate: preDate, prepaidMemo: preMemo } : {};
+        var lUt = (l.quantity || 0) > 0 && lt > 0 ? lt / l.quantity : 0;
+        var qAlloc = alloc > 0 && lUt > 0 ? Math.min(l.quantity || 0, alloc / lUt) : 0;
+        if (!multiLine && alloc > 0 && form._preSrc === 'qty' && preQtyRaw > 0) qAlloc = Math.min(l.quantity || 0, preQtyRaw);
+        qAlloc = Math.round(qAlloc * 100) / 100;
+        var linePre = alloc > 0 ? { prepaidAmount: alloc, prepaidQty: qAlloc, prepaidMethod: preMethod, prepaidDate: preDate, prepaidMemo: preMemo } : {};
         var linePaid = st0 === '완료' ? (alloc > 0 ? { paid: lt } : {}) : { paid: alloc };
         await state.db.collection('sales').add(Object.assign({}, base, linePre, linePaid, {
           category: l.category, productId: l.productId, productName: l.productName, unit: l.unit,
@@ -7142,8 +7314,9 @@ document.addEventListener('input', function(e){
         }));
       }
       for (var j = 0; j < lines.length; j++) await oilCostLearn(base.date, lines[j].productId, lines[j].purchasePrice);
+      var singleQtyTxt = preSave > 0 && lines.length === 1 ? qtyUnitLabel(Math.min(lines[0].quantity || 0, preQtyRaw > 0 ? preQtyRaw : (lines[0].quantity || 0) * (preSave / (lineTotals[0] || 1))), lines[0].unit || '통') : '';
       toast((lines.length > 1 ? lines.length + '개 품목을 저장했어요.' : '판매 기록을 저장했어요.')
-        + (preSave > 0 ? ' · 선결제 ' + won(preSave) + (grandTotal - preSave > 0 ? ' · 남은 미수 ' + won(grandTotal - preSave) : ' (완납)') : '')
+        + (preSave > 0 ? ' · 선결제 ' + won(preSave) + (singleQtyTxt ? ' (' + singleQtyTxt + ')' : '') + (grandTotal - preSave > 0 ? ' · 남은 미수 ' + won(grandTotal - preSave) : ' (완납)') : '')
         + (preRaw > grandTotal && grandTotal > 0 ? ' (총액보다 많은 선결제는 총액까지만 잡았어요)' : '')
         + (prevRounds > 0 ? ' 오늘 이 거래처 ' + (prevRounds + 1) + '차 납품이에요.' : ''));
       state.basket = [];
@@ -7671,7 +7844,7 @@ document.addEventListener('input', function(e){
     var many = y && (y.allocations || []).length > 1;
     var rcOwner = (y && y.cardOwner) || x.cardOwner || x.deliveredBy || '', rcDir = (y && y.cardDirection) || x.cardDirection || 'other-for-me';
     var rcPre = prepaidOf(x), rcLeft = owed(x);
-    openModal('<h3>' + esc(saleClientLabel(x)) + ' · 입금 내역</h3><div class="meta" style="margin-bottom:8px;">판매일 ' + fmtDate(x.date) + ' · ' + esc(x.productName || '') + ' ' + fmtNum(x.quantity || 0) + esc(unitOf(x)) + ' · 미수금액 <b>' + won(rcLeft > 0 ? rcLeft : t) + '</b>' + (rcPre > 0 ? ' <span class="badge oil">선결제 ' + won(rcPre) + ' 차감 후</span>' : '') + '</div>'
+    openModal('<h3>' + esc(saleClientLabel(x)) + ' · 입금 내역</h3><div class="meta" style="margin-bottom:8px;">판매일 ' + fmtDate(x.date) + ' · ' + esc(x.productName || '') + ' ' + fmtNum(x.quantity || 0) + esc(unitOf(x)) + ' · 미수금액 <b>' + won(rcLeft > 0 ? rcLeft : t) + '</b>' + (rcPre > 0 ? ' <span class="badge oil">선결제 ' + (prepayQtyTag(x) ? prepayQtyTag(x) + ' · ' : '') + won(rcPre) + ' 차감 후</span>' : '') + (prepayQtyLine(x) ? ' <b class="prepay-qty">' + esc(prepayQtyLine(x)) + '</b>' : '') + '</div>'
       + '<label class="field">' + (rcPre > 0 ? '추가 입금액(원)' : '입금액(원)') + '<input type="number" inputmode="numeric" id="rc-amt" value="' + (laterPaidOf(x) > 0 ? laterPaidOf(x) : (rcPre > 0 ? rcLeft : t)) + '"></label>'
       + '<div class="grid2"><label class="field">입금일<input type="date" id="rc-date" value="' + esc(x.paidDate || (y && y.date) || x.date) + '"></label><label class="field">방법<select id="rc-method">' + PAYMENT_METHODS.map(function(m){ return '<option' + (m === ((y && y.method) || x.paymentMethod) ? ' selected' : '') + '>' + m + '</option>'; }).join('') + '</select></label></div>'
       + '<label class="field">입금자<input type="text" id="rc-payer" value="' + esc((y && y.payer) || x.paidBy || '') + '"></label>'
@@ -7785,7 +7958,7 @@ document.addEventListener('input', function(e){
       var d = s.date || '', pm = payLabel(s) || '(결제방식 없음)', k = s.clientId || nm;
       var D = days[d] || (days[d] = { amt: 0, pm: {} }), P = D.pm[pm] || (D.pm[pm] = { amt: 0, base: s.paymentMethod || '', mj: isMJ(s), cl: {} }), C = P.cl[k] || (P.cl[k] = { id: s.clientId, name: nm, amt: 0, n: 0, items: {} });
       C.amt += o; C.n++; P.amt += o; D.amt += o;
-      var it = (s.productName || '') + ' ' + fmtNum(s.quantity || 0) + unitOf(s); C.items[it] = 1;
+      var it = (s.productName || '') + ' ' + fmtNum(s.quantity || 0) + unitOf(s) + (isPartialPrepay(s) ? ' (잔여 ' + qtyUnitLabel(prepaidRemainQty(s), prepayUnit(s)) + ')' : ''); C.items[it] = 1;
     });
     var dk = Object.keys(days).sort();
     if (!dk.length) return '';
@@ -7823,13 +7996,14 @@ document.addEventListener('input', function(e){
     if (!q) return '<div class="meta" style="margin:2px 2px 0;">상호 · 별명 · 주소 · 전화번호 일부를 넣으면 미수금이 없는 거래처까지 모두 찾아요.</div>';
     var L = stlCqMatch(q);
     if (!L.length) return '<div class="empty">「' + esc(q) + '」에 맞는 거래처가 없어요.</div>';
-    var st = {}, mk = todayStr().slice(0, 7);
+    var st = {}, mk = todayStr().slice(0, 7), im = clientInfoMap();
     L.forEach(function(c){ st[c.id] = { owe: 0, last: '', mAmt: 0 }; });
     state.sales.forEach(function(s){ var b = st[s.clientId]; if (!b || isFactorySale(s)) return; b.owe += owed(s); if (!b.last || s.date > b.last) b.last = s.date; if ((s.date || '').slice(0, 7) === mk) b.mAmt += s.saleAmount || 0; });
     var h = '<div class="meta" style="margin:2px 2px 6px;"><b>' + L.length + '곳</b>을 찾았어요' + (L.length > 30 ? ' (앞의 30곳만 보여요)' : '') + '</div>';
     L.slice(0, 30).forEach(function(c){
-      var b = st[c.id];
-      h += '<div class="row-item"><div data-action="crm-client" data-id="' + esc(c.id) + '" style="flex:1; min-width:0; cursor:pointer;"><div class="ttl">' + esc(c.name || '') + ' ▸</div><div class="meta">' + (c.phone ? '📞 ' + esc(c.phone) + ' · ' : '') + (b.last ? '마지막 거래 ' + fmtDate(b.last) : '거래 기록 없음') + ' · 이번 달 ' + won(b.mAmt) + '</div></div>'
+      var b = st[c.id], info = im[c.id] || null, ls = info && info.last;
+      h += '<div class="row-item"><div data-action="crm-client" data-id="' + esc(c.id) + '" style="flex:1; min-width:0; cursor:pointer;"><div class="ttl" style="flex-wrap:wrap;">' + esc(c.name || '') + ' ▸</div><div class="meta">' + (c.phone ? '📞 ' + esc(c.phone) + ' · ' : '') + (ls ? '최근 ' + fmtDate(ls.date) + ' · ' + esc(ls.productName || '') + ' ' + fmtNum(ls.quantity) + esc(unitOf(ls)) + ' · ' + won(ls.saleAmount || 0) : (b.last ? '마지막 거래 ' + fmtDate(b.last) : '거래 기록 없음')) + ' · 이번 달 ' + won(b.mAmt) + '</div>'
+        + (info && (info.partialCnt > 0 || info.hasPre) ? '<div class="meta" style="margin-top:2px;">' + clientSearchBadge(info) + '</div>' : '') + '</div>'
         + '<div style="text-align:right;"><div class="amt"' + (b.owe > 0 ? ' style="color:var(--danger);"' : '') + '>' + (b.owe > 0 ? '미수 ' + won(b.owe) : '미수 없음') + '</div><div style="display:flex; gap:6px; justify-content:flex-end; flex-wrap:wrap; margin-top:4px;"><button class="btn sm" data-m="bill-open" data-cid="' + esc(c.id) + '">🧾 거래내역서</button>' + (b.owe > 0 ? '<button class="btn sm primary" data-action="pay-open" data-cid="' + esc(c.id) + '">💰 수금</button>' : '') + '</div></div></div>';
     });
     return h;
@@ -11663,10 +11837,13 @@ document.addEventListener('input', function(e){
     var pd = String(s.paidDate || ''), dd = pd.split('-'), dt = dd.length === 3 ? ' ' + Number(dd[1]) + '/' + Number(dd[2]) : '';
     if (s.receivableStatus === '미수금') {
       var pp = prepaidOf(s), lp = laterPaidOf(s);
-      if (pp > 0) return '미수 (선결제 ' + fmtNum(pp) + '원' + (lp > 0 ? ' + 입금 ' + fmtNum(lp) + '원' : '') + ' · 남은 ' + fmtNum(owed(s)) + '원)';
+      if (pp > 0) {
+        var qt = prepayQtyTag(s), rt = prepayRemainTag(s);
+        return '미수 (일부 선결제 ' + (qt ? qt + ' · ' : '') + fmtNum(pp) + '원' + (lp > 0 ? ' + 입금 ' + fmtNum(lp) + '원' : '') + ' · ' + (rt ? '잔여 ' + rt + ' · ' : '') + '남은 ' + fmtNum(owed(s)) + '원)';
+      }
       return (s.paid > 0) ? '미수 (일부입금 ' + fmtNum(s.paid) + '원)' : '미수금';
     }
-    if (isPrepaidDone(s)) return '선결제 완납' + (s.paidDate && s.paidDate !== s.prepaidDate ? dt : '');
+    if (isPrepaidDone(s)) { var qf = prepayQtyTag(s); return '선결제 완납' + (qf ? ' (' + qf + ')' : '') + (s.paidDate && s.paidDate !== s.prepaidDate ? dt : ''); }
     return (s.wasRecv || s.paidDate) ? '입금' + dt : '결제완료';
   }
   function reportHtml(opts){
@@ -11827,7 +12004,7 @@ document.addEventListener('input', function(e){
   }
   /* 복사한 판매는 입금 기록(받은 돈)을 따라가지 않게: 새 기록은 처음 상태로 */
   function freshCopyPay(d, src){
-    ['paid','paidDate','paidBy','paidNote','wasRecv','kakaoSrc','kakaoBatch','prepaidAmount','prepaidMethod','prepaidDate','prepaidMemo'].forEach(function(k){ delete d[k]; });
+    ['paid','paidDate','paidBy','paidNote','wasRecv','kakaoSrc','kakaoBatch','prepaidAmount','prepaidQty','prepaidMethod','prepaidDate','prepaidMemo'].forEach(function(k){ delete d[k]; });
     d.receivableStatus = (isMJ(src) || (src.receivableStatus === '미수금')) ? '미수금' : ((src.paid > 0 || src.wasRecv) ? (DEFAULT_PAYMENT_STATUS[src.paymentMethod] || '완료') : (src.receivableStatus || '완료'));
     if (d.receivableStatus === '미수금') d.wasRecv = true;
     return d;
@@ -11923,8 +12100,10 @@ document.addEventListener('input', function(e){
     var pd = String(sl.paidDate || ''), dd = pd.split('-'), dt = dd.length === 3 ? ' ' + Number(dd[1]) + '/' + Number(dd[2]) : '';
     var pp = Math.min(pa, Math.max(0, Math.round(Number(sl.prepaidAmount) || 0))), lp = pa - pp, tag;
     if (pp > 0) {
-      if (pa >= total) tag = '선결제 ' + fmtNum(pp) + '원' + (lp > 0 ? ' + 입금 ' + fmtNum(lp) + '원' : '') + ' (완납)';
-      else tag = '일부 선결제 ' + fmtNum(pp) + '원' + (lp > 0 ? ' + 입금 ' + fmtNum(lp) + '원' : '') + ' (남은 ' + fmtNum(total - pa) + '원)';
+      var qt = prepayQtyTag(sl), rt = prepayRemainTag(sl);
+      var preTxt = qt ? qt + '(' + fmtNum(pp) + '원)' : fmtNum(pp) + '원';
+      if (pa >= total) tag = '선결제 ' + preTxt + (lp > 0 ? ' + 입금 ' + fmtNum(lp) + '원' : '') + ' (완납)';
+      else tag = '일부 선결제 ' + preTxt + (lp > 0 ? ' + 입금 ' + fmtNum(lp) + '원' : '') + ' · ' + (rt ? '잔여 ' + rt + '(' + fmtNum(total - pa) + '원)' : '남은 ' + fmtNum(total - pa) + '원');
     } else tag = pa >= total ? '입금' + dt : '일부입금 ' + fmtNum(pa) + '원' + dt;
     return (rm ? rm + ' / ' : '') + tag;
   }
@@ -12115,7 +12294,7 @@ document.addEventListener('input', function(e){
         var t = vatOf(x).total || 0, o = owed(x), u = unitOf(x);
         tq[u] = (tq[u] || 0) + (Number(x.quantity) || 0); tm += t; tr += o;
         h += '<tr data-sale-edit="' + esc(x.id) + '"><td>' + esc(saleClientLabel(x)) + '</td><td>' + pchip(x.productName || '', x.productId) + '</td><td class="num"><b>' + fmtNum(x.quantity) + '</b>' + esc(u) + (x.serviceQty > 0 ? '<br><small>+' + fmtNum(x.serviceQty) + '</small>' : '') + '</td>'
-          + (money ? '<td class="num">' + won(t) + '</td>' : '') + '<td>' + esc(payLabel(x)) + '</td><td>' + (isPartialPrepay(x) ? '<span class="badge oil">일부 선결제</span><br><small>잔액 ' + won(o) + '</small>' : (isPrepaidDone(x) ? '<span class="badge success">선결제 완납</span>' : (o > 0 ? '<span class="badge danger">미수</span>' : '<span class="badge success">완료</span>'))) + '</td></tr>';
+          + (money ? '<td class="num">' + won(t) + '</td>' : '') + '<td>' + esc(payLabel(x)) + '</td><td>' + (isPartialPrepay(x) ? '<span class="badge oil">일부 선결제</span><br><small>잔액 ' + won(o) + '</small><br><small><b class="prepay-qty">' + esc(prepayQtyShort(x)) + '</b></small>' : (isPrepaidDone(x) ? '<span class="badge success">선결제 완납</span>' + (prepayQtyShort(x) ? '<br><small><b class="prepay-qty">' + esc(prepayQtyShort(x)) + '</b></small>' : '') : (o > 0 ? '<span class="badge danger">미수</span>' : '<span class="badge success">완료</span>'))) + '</td></tr>';
       });
     });
     var qt = Object.keys(tq).map(function(u){ return fmtNum(tq[u]) + u; }).join(' · ');
@@ -12810,7 +12989,7 @@ document.addEventListener('input', function(e){
     var list = billList(b).filter(function(s){ return owed(s) > 0; }).map(function(s){
       if (!(s.paid > 0)) return s;
       var rm = mxRemark(s), pp = prepaidOf(s), lp = laterPaidOf(s), excl = [];
-      if (pp > 0) excl.push('선결제 ' + fmtNum(pp) + '원');
+      if (pp > 0) excl.push('선결제 ' + (prepayQtyTag(s) ? prepayQtyTag(s) + '(' + fmtNum(pp) + '원)' : fmtNum(pp) + '원'));
       if (lp > 0 || pp <= 0) excl.push('기입금 ' + fmtNum(pp > 0 ? lp : s.paid) + '원');
       return Object.assign({}, s, { _mxTotal: owed(s), remark: (rm ? rm + ' / ' : '') + '원금액 ' + fmtNum(vatOf(s).total) + '원 중 ' + excl.join(' + ') + ' 제외' });
     });
@@ -13092,10 +13271,18 @@ document.addEventListener('input', function(e){
     var box = $('#f-client-results'); if (!box) return;
     q = (q || '').trim();
     if (!q) { box.style.display = 'none'; box.innerHTML = ''; return; }
-    var m = clientMatches(q).slice(0, 10);
-    box.style.display = 'flex';
-    box.innerHTML = m.length === 0 ? '<span class="meta">일치하는 거래처가 없어요.</span>'
-      : m.map(function(c){ return '<button type="button" class="chip-btn" data-action="pick-client" data-id="'+c.id+'">'+esc(c.name)+'</button>'; }).join('');
+    var m = clientMatches(q).filter(function(c){ return !c.isInternal; }).slice(0, 12);
+    var im = clientInfoMap();
+    box.style.display = 'block';
+    if (m.length === 0) { box.innerHTML = '<span class="meta">일치하는 거래처가 없어요.</span>'; return; }
+    box.innerHTML = '<div class="meta" style="margin:0 0 4px;">"' + esc(q) + '" 검색 · 거래처 <b>' + m.length + '</b>곳 · 거래처마다 최근 1건 (누르면 그 거래처 전체 내역)</div>'
+      + m.map(function(c){
+        var info = im[c.id] || null, l = info && info.last;
+        return '<button type="button" data-action="pick-client" data-id="'+c.id+'" style="display:block;width:100%;text-align:left;margin:0 0 6px;padding:9px 11px;border:1px solid var(--border);border-radius:10px;background:transparent;color:inherit;font:inherit;">'
+          + '<div style="display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;align-items:baseline;"><b>' + esc(c.name) + '</b><span style="font-weight:700;font-size:var(--t1);">' + clientSearchBadge(info) + '</span></div>'
+          + (l ? '<div class="meta" style="margin-top:2px;">최근 ' + fmtDate(l.date) + ' · ' + esc(l.productName || '') + ' ' + fmtNum(l.quantity) + esc(unitOf(l)) + (state.showMoney ? ' · ' + won(l.saleAmount || 0) : '') + '</div>' : '<div class="meta">판매 기록 없음</div>')
+          + '</button>';
+      }).join('');
   }
 
   /* 판매내역서 CSV: 얼음 · 석유는 파일을 따로 저장해요 */
