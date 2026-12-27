@@ -746,6 +746,16 @@ button.pay-chip { font-family:inherit; color:var(--ink); cursor:pointer; }
   .ps-qty { font-size:var(--t2); font-weight:800; color:var(--oil); line-height:1.35; padding-bottom:2px; }
   .prepay-qty { color:var(--oil); font-weight:700; }
   .prepay-qty-line { margin-top:3px; }
+  /* 미수금 배지(누르면 미수금·입금 내역) · 거래처 계산서 별도/포함 배지 */
+  .debt-tap { border:0; font-family:inherit; cursor:pointer; line-height:1.25; -webkit-tap-highlight-color:transparent; position:relative; }
+  .debt-tap::after { content:""; position:absolute; inset:-6px; }
+  .debt-tap:active { transform:scale(.96); filter:brightness(.94); }
+  .debt-tap:hover { filter:brightness(1.06); }
+  .vat-badge { font-weight:700; white-space:nowrap; }
+  .debt-hist-row { padding:9px 0; border-bottom:1px solid var(--border); }
+  .debt-hist-row:last-child { border-bottom:none; }
+  .debt-amt-btn { border:0; background:transparent; padding:0; cursor:pointer; font:inherit; font-weight:700; color:var(--danger); font-family:var(--font-mono); }
+  .debt-amt-btn:active { opacity:.6; }
   .swrow input:focus-visible + .trk { outline:2px solid var(--ice); outline-offset:2px; }
   .sw-sub { display:flex; flex-direction:column; gap:12px; border-left:3px solid var(--ice-soft); padding-left:10px; margin:0; }
   .sw-sub > * { margin:0 !important; }
@@ -2237,13 +2247,26 @@ body[data-kb="1"] #app #view{ padding-bottom:40px!important; }
     });
     return m;
   }
-  function clientSearchBadge(info){
+  /* 미수금 배지 — 누르면 그 거래처의 미수금·입금 내역 모달을 열어요 (cid 없으면 표시용 span) */
+  function debtBtnHtml(cid, cls, text){
+    if (!cid) return '<span class="badge ' + cls + '">' + text + '</span>';
+    return '<button type="button" class="badge ' + cls + ' debt-tap" data-action="debt-open" data-cid="' + esc(cid) + '" aria-label="' + esc(String(text).replace(/<[^>]*>/g, '')) + ' · 미수금·입금 내역 보기">' + text + '</button>';
+  }
+  /* 거래처 세금계산서(부가세) 구분 배지 — 설정값은 그대로 두고 표시만 해요 */
+  function vatBadgeHtml(c){
+    if (!c) return '';
+    var v = clientVat(c);
+    if (v.mode === 'excluded') return '<span class="badge oil vat-badge" title="부가세 별도 ' + v.rate + '%">계산서 별도</span>';
+    if (v.mode === 'none') return '<span class="badge neutral vat-badge" title="부가세 없음">계산서 없음</span>';
+    return '<span class="badge ice vat-badge" title="부가세 포함 ' + v.rate + '%">계산서 포함</span>';
+  }
+  function clientSearchBadge(info, cid){
     if (!info) return '';
     if (info.partialCnt > 0) {
       var qs = Object.keys(info.partialQty).filter(function(u){ return info.partialQty[u] > 0; }).map(function(u){ return qtyUnitLabel(info.partialQty[u], u); }).join(' · ');
-      return '<span class="badge oil">일부 선결제</span> <span class="badge danger">미수 잔액 ' + won(info.debt) + '</span>' + (qs ? ' <b class="prepay-qty">잔여 ' + esc(qs) + '</b>' : '');
+      return debtBtnHtml(cid, 'oil', '일부 선결제') + ' ' + debtBtnHtml(cid, 'danger', '미수 잔액 ' + won(info.debt)) + (qs ? ' <b class="prepay-qty">잔여 ' + esc(qs) + '</b>' : '');
     }
-    if (info.debt > 0) return '<span class="badge danger">미수금 ' + won(info.debt) + '</span>';
+    if (info.debt > 0) return debtBtnHtml(cid, 'danger', '미수금 ' + won(info.debt));
     if (info.hasPre) return '<span class="badge success">선결제 완납</span>';
     return '<span class="badge success">완납</span>';
   }
@@ -3897,7 +3920,7 @@ body[data-kb="1"] #app #view{ padding-bottom:40px!important; }
   function sdClientHead(c){
     var ph = String(c.phone || '').replace(/[^0-9+]/g, ''), em = String(c.email || '').trim(), ad = String(c.address || '').trim();
     var A = function(ic, t, href, on, ext){ return on ? '<a class="sd-act" href="' + esc(href) + '"' + (ext ? ' target="_blank" rel="noopener"' : '') + '>' + sdIc(ic) + '<span>' + t + '</span></a>' : '<span class="sd-act off">' + sdIc(ic) + '<span>' + t + '</span></span>'; };
-    return '<div class="sd-chead">' + sdAvatar(c.name, true) + '<h2 class="sd-cname">' + esc(c.name) + (c.isInternal ? ' <span class="badge neutral">내부</span>' : '') + '</h2>' + (c.manager ? '<div class="sd-csub">' + esc(c.manager) + '</div>' : '') + '</div>'
+    return '<div class="sd-chead">' + sdAvatar(c.name, true) + '<h2 class="sd-cname">' + esc(c.name) + (c.isInternal ? ' <span class="badge neutral">내부</span>' : '') + ' ' + vatBadgeHtml(c) + recvTag(c.id) + '</h2>' + (c.manager ? '<div class="sd-csub">' + esc(c.manager) + '</div>' : '') + '</div>'
       + '<div class="sd-acts no-print">' + A('phone', '전화', 'tel:' + ph, !!ph) + A('chat', '문자', 'sms:' + ph, !!ph) + A('mail', '이메일', 'mailto:' + em, !!em) + A('map', '지도', 'https://map.naver.com/p/search/' + encodeURIComponent(ad), !!ad, true) + '</div>';
   }
   SD_P.chevl = '<path d="m15 6-6 6 6 6"/>';
@@ -4103,7 +4126,7 @@ function mxFindMore(q, rows){
   var h = '<div class="meta" style="margin:12px 2px 6px;font-weight:700;">이 달 거래가 없는 거래처 (' + list.length + '곳)</div>', im = clientInfoMap();
   list.slice(0, 15).forEach(function(c){
     var l = lastSaleOf(c.id), info = im[c.id] || null;
-    h += '<div class="sd-mxr"><div class="sd-mxh">' + sdAvatar(c.name) + '<div class="sd-mxn"><b>' + esc(c.name) + ' <span style="font-weight:700;font-size:var(--t1);">' + clientSearchBadge(info) + '</span></b><small>' + (l ? '마지막 거래 ' + fmtDate(l.date) + ' · ' + esc(l.productName || '') + ' ' + fmtNum(l.quantity) + esc(unitOf(l)) : '거래 기록 없음') + '</small></div></div>'
+    h += '<div class="sd-mxr"><div class="sd-mxh">' + sdAvatar(c.name) + '<div class="sd-mxn"><b>' + esc(c.name) + ' ' + vatBadgeHtml(c) + ' <span style="font-weight:700;font-size:var(--t1);">' + clientSearchBadge(info, c.id) + '</span></b><small>' + (l ? '마지막 거래 ' + fmtDate(l.date) + ' · ' + esc(l.productName || '') + ' ' + fmtNum(l.quantity) + esc(unitOf(l)) : '거래 기록 없음') + '</small></div></div>'
       + '<div class="sd-mxa"><button type="button" class="btn sm primary" data-action="crm-client" data-id="' + c.id + '">명세서 보기 (기간 선택)</button></div></div>';
   });
   if (list.length > 15) h += '<div class="hint" style="margin:0 2px 10px;">외 ' + (list.length - 15) + '곳 더 있어요. 이름을 더 자세히 넣어 보세요.</div>';
@@ -4307,15 +4330,15 @@ document.addEventListener('input', function(e){
     }
     return _rcMap.m;
   }
-  function recvTag(cid){ var a = cid ? (clientOwedMap()[cid] || 0) : 0; return a > 0 ? ' <span class="badge danger" style="font-weight:800; white-space:nowrap;">미수금 ' + won(a) + '</span>' : ''; }
+  function recvTag(cid){ var a = cid ? (clientOwedMap()[cid] || 0) : 0; return a > 0 ? ' ' + debtBtnHtml(cid, 'danger', '미수금 ' + won(a)) : ''; }
   function rowItemMainHtml(s){ var r0 = rowItemMainHtml0(s), t0 = ownTag(s); if (!t0) return r0; var i0 = r0.indexOf('</div>'); return i0 < 0 ? r0 + t0 : r0.slice(0, i0) + t0 + r0.slice(i0); }
   function rowItemMainHtml0(s){
     var pInf = prepayInfo(s);
     var badge = pInf
-      ? (pInf.key === 'partial' ? '<span class="badge oil">일부 선결제</span> <span class="badge danger">미수 · 잔액 ' + won(owed(s)) + '</span> <b style="color:var(--oil);">선결제 ' + won(prepaidApplied(s)) + ' · 잔액 ' + won(owed(s)) + '</b>'
+      ? (pInf.key === 'partial' ? debtBtnHtml(s.clientId, 'oil', '일부 선결제') + ' ' + debtBtnHtml(s.clientId, 'danger', '미수 · 잔액 ' + won(owed(s))) + ' <b style="color:var(--oil);">선결제 ' + won(prepaidApplied(s)) + ' · 잔액 ' + won(owed(s)) + '</b>'
         : (pInf.key === 'full' ? '<span class="badge oil">선결제 완납</span> <b style="color:var(--oil);">선결제 ' + won(prepaidApplied(s)) + '</b>'
-        : '<span class="badge danger">미수 · 남은 ' + won(owed(s)) + '</span> <span class="badge ice">일부입금 ' + won(s.paid) + '</span>'))
-      : (s.receivableStatus === '미수금' ? '<span class="badge danger">미수금</span>' : paidBadge(s));
+        : debtBtnHtml(s.clientId, 'danger', '미수 · 남은 ' + won(owed(s))) + ' <span class="badge ice">일부입금 ' + won(s.paid) + '</span>'))
+      : (s.receivableStatus === '미수금' ? debtBtnHtml(s.clientId, 'danger', '미수금') : paidBadge(s));
     var catBadge = s.category === '얼음' ? '<span class="badge ice">얼음</span>' : '<span class="badge oil">석유</span>';
     var tcSty = s.paymentMethod === '타인카드' ? (mrNotMine(s) ? ' style="background:var(--danger-soft); color:var(--danger-ink); font-weight:700;"' : ' style="background:var(--ice-soft); color:var(--ice-ink); font-weight:700;"') : '';
     var cardB = isOtherPay(s) ? ' <span class="badge neutral"' + tcSty + '>' + esc(s.paymentMethod) + (s.cardOwner ? ' · ' + esc(s.cardOwner) : '') + (s.cardDirection ? ' · ' + (s.cardDirection === 'me-for-other' ? '내가 대신 결제 −' : '타인이 결제 +') : '') + '</span>' : '';
@@ -4381,7 +4404,7 @@ document.addEventListener('input', function(e){
     if (!rows.length) h += '<div class="empty">일치하는 거래처가 없어요.</div>';
     rows.forEach(function(r){
       var l = r.l;
-      h += '<div style="padding:10px 0; border-bottom:1px solid var(--border);"><div style="font-weight:800; font-size:var(--t3);display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;"><span>' + esc(r.c.name) + '</span><span style="font-weight:700;font-size:var(--t1);">' + clientSearchBadge(im[r.c.id] || null) + '</span></div>'
+      h += '<div style="padding:10px 0; border-bottom:1px solid var(--border);"><div style="font-weight:800; font-size:var(--t3);display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;"><span>' + esc(r.c.name) + ' ' + vatBadgeHtml(r.c) + '</span><span style="font-weight:700;font-size:var(--t1);">' + clientSearchBadge(im[r.c.id] || null, r.c.id) + '</span></div>'
         + (l ? '<div class="meta" style="margin:2px 0 2px;">최근 ' + fmtDate(l.date) + ' · ' + esc(l.productName || '') + ' ' + fmtNum(l.quantity) + esc(unitOf(l)) + (l.serviceQty > 0 ? ' (서비스 ' + fmtNum(l.serviceQty) + ')' : '') + ' · ' + esc(l.paymentMethod || '') + (state.showMoney ? ' · ' + won(l.saleAmount || 0) : '') + '</div>' : '<div class="meta" style="margin:2px 0 2px;">판매 기록 없음</div>')
         + (l && prepayQtyLine(l) ? '<div class="meta" style="margin:0 0 4px;"><b class="prepay-qty">' + esc(prepayQtyLine(l)) + '</b></div>' : '')
         + '<div class="quick-row" style="margin:0;"><button type="button" class="btn sm primary" data-m="cp-select" data-id="' + r.c.id + '">선택</button>' + (l ? '<button type="button" class="btn sm" data-m="cp-copy" data-id="' + l.id + '">📋 오늘로 바로 복사</button>' : '') + '</div></div>';
@@ -5003,7 +5026,7 @@ document.addEventListener('input', function(e){
           if (C2.recs.some(needsInvoice)) sw += swB('invoiceDone', ['✅ 계산서','◐ 계산서','계산서']);
           sw += swB('reportDone', ['✅ 보고서','◐ 보고서','보고서']);
           var preRecs = C2.recs.filter(function(r){ return prepaidApplied(r) > 0; });
-          h += '<div style="'+rw+' align-items:center; padding-bottom:0; cursor:pointer;"'+at('client', x[0], ck)+'><span style="min-width:0;">'+esc(C2.name)+(C2.nth ? ' <span class="nth-badge">'+C2.nth+'</span>' : '')+recvTag(C2.recs[0] && C2.recs[0].clientId)+(C2.recs.some(isPartialPrepay) ? ' <span class="badge oil">일부 선결제</span>' : '')+ownTag(C2.recs[0])+'</span><b style="'+mono+'">'+qs(C2.q, C2.sv, P.unit)+' ›</b></div>'
+          h += '<div style="'+rw+' align-items:center; padding-bottom:0; cursor:pointer;"'+at('client', x[0], ck)+'><span style="min-width:0;">'+esc(C2.name)+(C2.nth ? ' <span class="nth-badge">'+C2.nth+'</span>' : '')+recvTag(C2.recs[0] && C2.recs[0].clientId)+(C2.recs.some(isPartialPrepay) ? ' '+debtBtnHtml(C2.recs[0] && C2.recs[0].clientId, 'oil', '일부 선결제') : '')+ownTag(C2.recs[0])+'</span><b style="'+mono+'">'+qs(C2.q, C2.sv, P.unit)+' ›</b></div>'
             + (preRecs.length ? '<div class="meta prepay-qty-line" style="padding:0 2px 2px 18px;"><b class="prepay-qty">' + preRecs.map(function(r){ return esc(prepayQtyLine(r)); }).filter(Boolean).join(' / ') + '</b></div>' : '')
             + '<div style="display:flex; flex-wrap:wrap; gap:6px; padding:2px 2px 8px 18px;">'+sw+'</div>';
         });
@@ -5039,7 +5062,7 @@ document.addEventListener('input', function(e){
       sw += swB('reportDone', ['✅ 보고서','◐ 보고서','보고서']);
       var qs = function(q, sv, u){ return (q > 0 || !(sv > 0) ? fmtNum(q) + esc(u) : '') + (sv > 0 ? (q > 0 ? ' · ' : '') + '서비스 ' + fmtNum(sv) + esc(u) : ''); };
       var anyPre = C.recs.some(isPartialPrepay), anyDone = C.recs.some(function(r){ return isPrepaidDone(r) && !isPartialPrepay(r); });
-      return '<div class="cc"><div class="cc-h" style="cursor:pointer;" data-action="lb-detail" data-bid="' + bid + '" data-mode="client" data-a="*" data-b="' + esc(ck) + '"><span>' + esc(C.name) + (C.recs.length > 1 ? ' <span class="mod-badge">' + C.recs.length + '건</span>' : '') + recvTag(C.recs[0] && C.recs[0].clientId) + (anyPre ? ' <span class="badge oil">일부 선결제</span>' : (anyDone ? ' <span class="badge oil">선결제 완납</span>' : '')) + '</span><span class="meta">자세히 ›</span></div>'
+      return '<div class="cc"><div class="cc-h" style="cursor:pointer;" data-action="lb-detail" data-bid="' + bid + '" data-mode="client" data-a="*" data-b="' + esc(ck) + '"><span>' + esc(C.name) + (C.recs.length > 1 ? ' <span class="mod-badge">' + C.recs.length + '건</span>' : '') + vatBadgeHtml(C.recs[0] && C.recs[0].clientId ? clientById(C.recs[0].clientId) : null) + recvTag(C.recs[0] && C.recs[0].clientId) + (anyPre ? ' ' + debtBtnHtml(C.recs[0] && C.recs[0].clientId, 'oil', '일부 선결제') : (anyDone ? ' <span class="badge oil">선결제 완납</span>' : '')) + '</span><span class="meta">자세히 ›</span></div>'
         + lo.map(function(k){ var L = lines[k]; var ql = L.s ? prepayQtyLine(L.s) : ''; return '<div class="cc-l"><span>' + (L.nth ? '<span class="nth-badge">' + L.nth + '</span> ' : '') + esc(L.name) + ' <span class="meta">' + esc(L.pay) + '</span>' + L.own + '</span><b>' + qs(L.q, L.sv, L.unit) + (state.showMoney ? ' · ' + won(L.a) : '') + '</b></div>' + (ql ? '<div class="meta prepay-qty-line" style="padding:0 2px 4px 2px;"><b class="prepay-qty">' + esc(ql) + '</b></div>' : ''); }).join('')
         + '<div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:8px;">' + sw + '</div></div>';
     }).join('');
@@ -5727,7 +5750,7 @@ document.addEventListener('input', function(e){
       one.forEach(function(s){
         var info = im[s.clientId] || null;
         h += '<button type="button" data-action="qc-copy" data-id="' + s.id + '" style="display:block; width:100%; text-align:left; margin:0 0 6px; padding:10px 12px; border:1px solid var(--border); border-radius:10px; background:transparent; color:inherit; font:inherit;">'
-          + '<div style="display:flex; justify-content:space-between; gap:6px; flex-wrap:wrap; align-items:baseline;"><b style="font-size:var(--t3);">📋 ' + esc(saleClientLabel(s)) + '</b><span style="font-weight:700; font-size:var(--t1); display:flex; gap:4px; flex-wrap:wrap;">' + clientSearchBadge(info) + '</span></div>'
+          + '<div style="display:flex; justify-content:space-between; gap:6px; flex-wrap:wrap; align-items:baseline;"><b style="font-size:var(--t3);">📋 ' + esc(saleClientLabel(s)) + ' ' + vatBadgeHtml(s.clientId ? clientById(s.clientId) : null) + '</b><span style="font-weight:700; font-size:var(--t1); display:flex; gap:4px; flex-wrap:wrap;">' + clientSearchBadge(info, s.clientId) + '</span></div>'
           + '<div class="meta" style="margin-top:2px;">최근 ' + fmtDate(s.date) + ' · ' + esc(s.productName || '') + ' ' + fmtNum(s.quantity) + esc(unitOf(s)) + (s.serviceQty > 0 ? ' (서비스 ' + fmtNum(s.serviceQty) + ')' : '') + ' · ' + esc(payLabel(s)) + (state.showMoney ? ' · ' + won(s.saleAmount || 0) : '') + '</div>'
           + (prepayQtyLine(s) ? '<div class="meta prepay-qty-line"><b class="prepay-qty">' + esc(prepayQtyLine(s)) + '</b></div>' : '')
           + '</button>';
@@ -5958,9 +5981,13 @@ document.addEventListener('input', function(e){
   /* ---------------- modal events ---------------- */
   function onModalClick(e){
     if (e.target.id === 'modal') { closeModal(); return; }
+    var db0 = e.target.closest('[data-action="debt-open"]');
+    if (db0) { e.preventDefault(); e.stopPropagation(); openDebtModal(db0.dataset.cid); return; }
     var el = e.target.closest('[data-m]'); if (!el) return;
     var m = el.dataset.m;
     if (m === 'close') closeModal();
+    else if (m === 'debt-pay') { closeModal(); openPayment(el.dataset.cid); }
+    else if (m === 'debt-edit') { closeModal(); openEditSale(el.dataset.id); }
     else if (m === 'oth-save') othersSave(el.dataset.cid, el.dataset.id);
     else if (m === 'oth-del') { state.db.collection('others').doc(el.dataset.id).delete().then(function(){ closeModal(); toast('삭제했어요.'); }); }
     else if (m === 'oth-cancel') closeModal();
@@ -6133,7 +6160,7 @@ document.addEventListener('input', function(e){
       var stTxt = info && info.partialCnt > 0 ? '일부 선결제 · 잔액 ' + won(info.debt) + (function(){ var qs = Object.keys(info.partialQty).filter(function(u){ return info.partialQty[u] > 0; }).map(function(u){ return qtyUnitLabel(info.partialQty[u], u); }).join(' · '); return qs ? ' · 잔여 ' + qs : ''; })()
         : (bad ? '미수 ' + won(st.receivable) : (info && info.hasPre ? '선결제 완납' : '미수 없음'));
       return '<div class="row-item sd-crow' + (state.selectedClientId === c.id ? ' sel' : '') + '" data-action="open-client" data-id="'+c.id+'">' + sdAvatar(c.name)
-        + '<div class="sd-ob"><b>'+esc(c.name)+(c.isInternal?' <span class="badge neutral">내부</span>':'')+'</b><small>거래 '+st.count+'건'+(ls ? ' · 최근 '+fmtDate(ls.date)+' '+esc(ls.productName||'')+' '+fmtNum(ls.quantity)+esc(unitOf(ls))+(state.showMoney ? ' · '+won(ls.saleAmount||0) : '') : (st.lastDate ? ' · 최근 '+fmtDate(st.lastDate) : ''))+'</small></div>'
+        + '<div class="sd-ob"><b>'+esc(c.name)+(c.isInternal?' <span class="badge neutral">내부</span>':'')+' ' + vatBadgeHtml(c) + recvTag(c.id) + '</b><small>거래 '+st.count+'건'+(ls ? ' · 최근 '+fmtDate(ls.date)+' '+esc(ls.productName||'')+' '+fmtNum(ls.quantity)+esc(unitOf(ls))+(state.showMoney ? ' · '+won(ls.saleAmount||0) : '') : (st.lastDate ? ' · 최근 '+fmtDate(st.lastDate) : ''))+'</small></div>'
         + '<div class="sd-oa"><b>'+won(st.saleAmount)+'</b><span class="sd-st '+(bad ? 'bad' : 'ok')+'">'+esc(stTxt)+'</span></div></div>';
     }).join('');
   }
@@ -6698,6 +6725,7 @@ document.addEventListener('input', function(e){
   /* ---------------- event handlers ---------------- */
   function onViewClick(e){
     var el;
+    if ((el = e.target.closest('[data-action="debt-open"]'))) { e.preventDefault(); e.stopPropagation(); openDebtModal(el.dataset.cid); return; }
     if ((el = e.target.closest('[data-action="mj-revert"]'))) { revertMijangList(); return; }
     if ((el = e.target.closest('[data-action="xlsx-all"]'))) { xlsxAll(); return; }
     if ((el = e.target.closest('[data-action="mj-win"]'))) { state.mjAll = el.dataset.v === 'all'; render(); return; }
@@ -7650,6 +7678,86 @@ document.addEventListener('input', function(e){
     } catch(err) { toast('저장 중 오류가 발생했어요.'); }
   });
 
+  /* ---------------- 미수금 배지 클릭 → 미수금·입금 내역 ---------------- */
+  function openDebtModal(cid){
+    var c = clientById(cid);
+    if (!c) { toast('거래처를 찾을 수 없어요.'); return; }
+    var all = state.sales.filter(function(s){ return s.clientId === cid && !isFactorySale(s); })
+      .sort(function(a, b){ return (a.date || '').localeCompare(b.date || '') || (a.createdAt || 0) - (b.createdAt || 0); });
+    var unpaid = all.filter(function(s){ return owed(s) > 0; });
+    var total = 0, unpaidTotal = 0, preSum = 0, laterSum = 0, remQty = {};
+    unpaid.forEach(function(s){
+      total += owed(s); unpaidTotal += vatOf(s).total;
+      preSum += prepaidApplied(s); laterSum += laterPaidOf(s);
+      if (isPartialPrepay(s)) { var u = prepayUnit(s); remQty[u] = (remQty[u] || 0) + prepaidRemainQty(s); }
+    });
+    var remQtyTxt = Object.keys(remQty).filter(function(u){ return remQty[u] > 0; }).map(function(u){ return qtyUnitLabel(remQty[u], u); }).join(' · ');
+    var h = '<h3>💰 미수금·입금 내역 · ' + esc(c.name) + ' ' + vatBadgeHtml(c) + '</h3>';
+    h += '<div class="meta" style="margin:-6px 0 8px;">남은 미수는 오래된 건부터 차례로 정산돼요.</div>';
+    h += '<div class="card" style="margin-bottom:8px;"><div style="display:flex; justify-content:space-between; align-items:baseline; gap:8px; flex-wrap:wrap;">'
+      + '<span class="meta" style="font-weight:700;">남은 미수 합계</span>'
+      + '<b style="font-size:var(--t3); color:' + (total > 0 ? 'var(--danger)' : 'var(--ink-dim)') + ';">' + won(total) + '</b></div>'
+      + '<div class="meta" style="margin-top:4px;">미수 ' + unpaid.length + '건 · 미수 총액 ' + won(unpaidTotal) + ' · 선결제 ' + won(preSum) + (laterSum > 0 ? ' · 추가 입금 ' + won(laterSum) : '') + '</div>'
+      + (remQtyTxt ? '<div class="meta" style="margin-top:2px;"><b class="prepay-qty">일부 선결제 잔여 수량 ' + esc(remQtyTxt) + '</b></div>' : '')
+      + '</div>';
+
+    h += '<h2 class="sec-title" style="margin:10px 0 4px; font-size:var(--t2);">미수금 발생 이력 (' + unpaid.length + '건)</h2>';
+    if (!unpaid.length) h += '<div class="card"><div class="empty">미수금이 없어요. 깔끔합니다.</div></div>';
+    else {
+      h += '<div class="card">';
+      unpaid.forEach(function(s){
+        var tt = vatOf(s).total, o = owed(s), pp = prepaidApplied(s), lp = laterPaidOf(s);
+        h += '<div class="debt-hist-row"><div style="display:flex; justify-content:space-between; gap:8px; align-items:flex-start;">'
+          + '<div style="min-width:0; flex:1;"><div style="font-weight:700;">' + fmtDate(s.date) + ' · ' + esc(s.productName || '') + ' ' + fmtNum(s.quantity || 0) + esc(unitOf(s)) + ((s.serviceQty || 0) > 0 ? ' · 서비스 ' + fmtNum(s.serviceQty) : '') + '</div>'
+          + '<div class="meta">총액 <b>' + won(tt) + '</b>' + (payLabel(s) ? ' · ' + esc(payLabel(s)) : '') + '</div>'
+          + (pp > 0 ? '<div class="meta"><span class="badge oil" style="font-size:var(--t1);">선결제</span> ' + (prepayQtyTag(s) ? esc(prepayQtyTag(s)) + '(' + won(pp) + ')' : won(pp)) + (s.prepaidDate ? ' · ' + fmtDate(s.prepaidDate) : '') + (s.prepaidMethod ? ' · ' + esc(s.prepaidMethod) : '') + (s.prepaidMemo ? ' · ' + esc(s.prepaidMemo) : '') + '</div>' : '')
+          + (lp > 0 ? '<div class="meta">추가 입금 <b>' + won(lp) + '</b>' + (s.paidDate ? ' · ' + fmtDate(s.paidDate) : '') + '</div>' : '')
+          + (prepayQtyLine(s) ? '<div class="meta"><b class="prepay-qty">' + esc(prepayQtyLine(s)) + '</b></div>' : '')
+          + '</div>'
+          + '<div style="text-align:right; white-space:nowrap;"><b style="color:var(--danger); font-family:var(--font-mono);">' + won(o) + '</b><div class="meta">남은 잔액</div>'
+          + '<button type="button" class="btn sm" style="margin-top:6px;" data-m="debt-edit" data-id="' + s.id + '">✏️ 수정</button></div>'
+          + '</div></div>';
+      });
+      h += '</div>';
+    }
+
+    var hist = [];
+    (state.payments || []).forEach(function(p){
+      if (p.clientId !== cid) return;
+      hist.push({ sortDate: p.date || '', sortTs: p.createdAt || 0, kind: '입금', amount: Number(p.amount) || 0, method: p.method || '', date: p.date || '',
+        memo: [p.payer ? '입금자 ' + p.payer : '', p.note || '', (Number(p.leftover) || 0) > 0 ? '남은 ' + won(p.leftover) : ''].filter(Boolean).join(' · '),
+        alloc: (p.allocations || []).length > 0 ? p : null });
+    });
+    all.forEach(function(s){
+      var pp = prepaidApplied(s);
+      if (!(pp > 0)) return;
+      hist.push({ sortDate: s.prepaidDate || s.date || '', sortTs: s.createdAt || 0, kind: '선결제', amount: pp, method: s.prepaidMethod || '', date: s.prepaidDate || s.date || '',
+        memo: [prepayQtyTag(s) || '', (s.productName || '') + ' ' + fmtNum(s.quantity || 0) + unitOf(s), s.prepaidMemo || ''].filter(Boolean).join(' · '), alloc: null });
+    });
+    hist.sort(function(a, b){ if (a.sortDate !== b.sortDate) return a.sortDate < b.sortDate ? 1 : -1; return (b.sortTs || 0) - (a.sortTs || 0); });
+    h += '<h2 class="sec-title" style="margin:12px 0 4px; font-size:var(--t2);">입금·선결제 이력 (' + hist.length + '건 · 최신순)</h2>';
+    if (!hist.length) h += '<div class="card"><div class="empty">아직 입금 내역 없음</div></div>';
+    else {
+      h += '<div class="card">';
+      hist.forEach(function(x){
+        var allocTxt = '';
+        if (x.alloc) {
+          allocTxt = (x.alloc.allocations || []).map(function(a){ var ss = state.sales.find(function(t){ return t.id === a.saleId; }); return (ss ? fmtDate(ss.date) + ' ' + (ss.productName || '') : '판매') + ' ' + won(a.amount); }).join(' / ');
+        }
+        h += '<div class="debt-hist-row"><div style="font-weight:700;">'
+          + (x.kind === '선결제' ? '<span class="badge oil" style="font-size:var(--t1);">선결제</span> ' : '<span class="badge success" style="font-size:var(--t1);">입금</span> ')
+          + '<b style="font-family:var(--font-mono);">' + won(x.amount) + '</b>'
+          + (x.method ? ' <span class="badge neutral" style="font-size:var(--t1);">' + esc(x.method) + '</span>' : '') + '</div>'
+          + '<div class="meta">' + fmtDate(x.date) + (x.memo ? ' · ' + esc(x.memo) : '') + (allocTxt ? '<br>→ ' + esc(allocTxt) : '') + '</div></div>';
+      });
+      h += '</div>';
+    }
+    h += '<div class="btn-row" style="margin-top:10px;"><button type="button" class="btn" data-m="close">닫기</button>'
+      + (total > 0 ? '<button type="button" class="btn primary" data-m="debt-pay" data-cid="' + esc(cid) + '">💰 수금 처리</button>' : '<button type="button" class="btn primary" disabled>남은 미수 없음</button>')
+      + '</div>';
+    openModal(h);
+  }
+
   /* ---------------- 수금 처리 ---------------- */
   function clientOwedSales(cid){
     return state.sales.filter(function(s){ return s.clientId === cid && !isFactorySale(s) && owed(s) > 0; }).sort(function(a, b){ return a.date.localeCompare(b.date) || (a.createdAt || 0) - (b.createdAt || 0); });
@@ -7971,7 +8079,7 @@ document.addEventListener('input', function(e){
         var P = D.pm[pm];
         h += '<div style="display:flex; justify-content:space-between; gap:8px; margin:6px 4px 2px;"><span class="badge neutral" style="font-weight:700;">' + esc(pm) + '</span><span class="meta">' + won(P.amt) + '</span></div>';
         Object.keys(P.cl).map(function(k){ return P.cl[k]; }).sort(function(a, b){ return a.name.localeCompare(b.name, 'ko'); }).forEach(function(C){
-          h += '<div class="row-item" style="padding:8px 4px 8px 12px;"><div' + (C.id ? ' data-action="crm-client" data-id="' + esc(C.id) + '" style="flex:1; min-width:0; cursor:pointer;"' : ' style="flex:1; min-width:0;"') + '><div class="ttl" style="font-size:var(--t2);">' + esc(C.name) + (C.id ? ' ▸' : '') + '</div><div class="meta">' + esc(Object.keys(C.items).join(', ')) + (C.n > 1 ? ' · ' + C.n + '건' : '') + '</div></div>'
+          h += '<div class="row-item" style="padding:8px 4px 8px 12px;"><div' + (C.id ? ' data-action="crm-client" data-id="' + esc(C.id) + '" style="flex:1; min-width:0; cursor:pointer;"' : ' style="flex:1; min-width:0;"') + '><div class="ttl" style="font-size:var(--t2);">' + esc(C.name) + ' ' + vatBadgeHtml(C.id ? clientById(C.id) : null) + (C.id ? ' ▸' : '') + '</div><div class="meta">' + esc(Object.keys(C.items).join(', ')) + (C.n > 1 ? ' · ' + C.n + '건' : '') + '</div></div>'
             + '<div style="text-align:right;"><div class="amt" style="color:var(--danger);">' + won(C.amt) + '</div>' + (C.id ? '<button class="btn sm primary" style="margin-top:4px;" data-action="pay-open" data-cid="' + esc(C.id) + '">💰 수금</button>' : '') + '</div></div>';
         });
       });
@@ -8002,8 +8110,8 @@ document.addEventListener('input', function(e){
     var h = '<div class="meta" style="margin:2px 2px 6px;"><b>' + L.length + '곳</b>을 찾았어요' + (L.length > 30 ? ' (앞의 30곳만 보여요)' : '') + '</div>';
     L.slice(0, 30).forEach(function(c){
       var b = st[c.id], info = im[c.id] || null, ls = info && info.last;
-      h += '<div class="row-item"><div data-action="crm-client" data-id="' + esc(c.id) + '" style="flex:1; min-width:0; cursor:pointer;"><div class="ttl" style="flex-wrap:wrap;">' + esc(c.name || '') + ' ▸</div><div class="meta">' + (c.phone ? '📞 ' + esc(c.phone) + ' · ' : '') + (ls ? '최근 ' + fmtDate(ls.date) + ' · ' + esc(ls.productName || '') + ' ' + fmtNum(ls.quantity) + esc(unitOf(ls)) + ' · ' + won(ls.saleAmount || 0) : (b.last ? '마지막 거래 ' + fmtDate(b.last) : '거래 기록 없음')) + ' · 이번 달 ' + won(b.mAmt) + '</div>'
-        + (info && (info.partialCnt > 0 || info.hasPre) ? '<div class="meta" style="margin-top:2px;">' + clientSearchBadge(info) + '</div>' : '') + '</div>'
+      h += '<div class="row-item"><div data-action="crm-client" data-id="' + esc(c.id) + '" style="flex:1; min-width:0; cursor:pointer;"><div class="ttl" style="flex-wrap:wrap;">' + esc(c.name || '') + ' ' + vatBadgeHtml(c) + ' ▸</div><div class="meta">' + (c.phone ? '📞 ' + esc(c.phone) + ' · ' : '') + (ls ? '최근 ' + fmtDate(ls.date) + ' · ' + esc(ls.productName || '') + ' ' + fmtNum(ls.quantity) + esc(unitOf(ls)) + ' · ' + won(ls.saleAmount || 0) : (b.last ? '마지막 거래 ' + fmtDate(b.last) : '거래 기록 없음')) + ' · 이번 달 ' + won(b.mAmt) + '</div>'
+        + (info && (info.partialCnt > 0 || info.hasPre) ? '<div class="meta" style="margin-top:2px;">' + clientSearchBadge(info, c.id) + '</div>' : '') + '</div>'
         + '<div style="text-align:right;"><div class="amt"' + (b.owe > 0 ? ' style="color:var(--danger);"' : '') + '>' + (b.owe > 0 ? '미수 ' + won(b.owe) : '미수 없음') + '</div><div style="display:flex; gap:6px; justify-content:flex-end; flex-wrap:wrap; margin-top:4px;"><button class="btn sm" data-m="bill-open" data-cid="' + esc(c.id) + '">🧾 거래내역서</button>' + (b.owe > 0 ? '<button class="btn sm primary" data-action="pay-open" data-cid="' + esc(c.id) + '">💰 수금</button>' : '') + '</div></div></div>';
     });
     return h;
@@ -8043,8 +8151,8 @@ document.addEventListener('input', function(e){
     if (!list.length) h += '<div class="empty">' + (rq ? '찾는 조건에 맞는 미수금이 없어요.' : '받을 돈이 없어요. 👍') + '</div>';
     if (rs === 'day') h += recvDayHtml(rq, rqNum);
     else list.forEach(function(b){
-      h += '<div class="row-item"><div data-action="crm-client" data-id="' + esc(b.id) + '" style="flex:1; min-width:0; cursor:pointer;"><div class="ttl">' + esc(b.name) + ' ▸</div><div class="meta">' + b.n + '건 · 가장 오래된 ' + fmtDate(b.oldest) + ' (' + Math.max(0, dayDiffStr(b.oldest, todayStr())) + '일 경과)' + (b.payers.length ? '<br>입금자 <b>' + esc(b.payers.join(', ')) + '</b>' : '') + (b.cats['얼음'] && b.cats['석유'] ? '<br>얼음 <b>' + won(b.cats['얼음']) + '</b> · 석유 <b>' + won(b.cats['석유']) + '</b>' : '') + (Object.keys(b.oth).length ? '<br>' + Object.keys(b.oth).map(function(k2){ return '<span class="badge neutral">' + (k2 === '타인카드' ? '💳 ' : '🧾 ') + esc(k2) + ' ' + won(b.oth[k2]) + '</span>'; }).join(' ') : '') + '</div></div>'
-        + '<div style="text-align:right;"><div class="amt" style="color:var(--danger);">' + won(b.amt) + '</div><div style="display:flex; gap:6px; justify-content:flex-end; flex-wrap:wrap; margin-top:4px;"><button class="btn sm" data-action="crm-msg" data-cid="' + esc(b.id) + '">💬 문구</button><button class="btn sm" data-m="bill-open" data-cid="' + esc(b.id) + '">🧾 거래내역서</button><button class="btn sm primary" data-action="pay-open" data-cid="' + esc(b.id) + '">💰 수금 입력</button></div></div></div>';
+      h += '<div class="row-item"><div data-action="crm-client" data-id="' + esc(b.id) + '" style="flex:1; min-width:0; cursor:pointer;"><div class="ttl">' + esc(b.name) + ' ' + vatBadgeHtml(b.id ? clientById(b.id) : null) + ' ▸</div><div class="meta">' + b.n + '건 · 가장 오래된 ' + fmtDate(b.oldest) + ' (' + Math.max(0, dayDiffStr(b.oldest, todayStr())) + '일 경과)' + (b.payers.length ? '<br>입금자 <b>' + esc(b.payers.join(', ')) + '</b>' : '') + (b.cats['얼음'] && b.cats['석유'] ? '<br>얼음 <b>' + won(b.cats['얼음']) + '</b> · 석유 <b>' + won(b.cats['석유']) + '</b>' : '') + (Object.keys(b.oth).length ? '<br>' + Object.keys(b.oth).map(function(k2){ return '<span class="badge neutral">' + (k2 === '타인카드' ? '💳 ' : '🧾 ') + esc(k2) + ' ' + won(b.oth[k2]) + '</span>'; }).join(' ') : '') + '</div></div>'
+        + '<div style="text-align:right;"><button type="button" class="amt debt-amt-btn" data-action="debt-open" data-cid="' + esc(b.id) + '" aria-label="' + esc(b.name) + ' 미수금·입금 내역 보기">' + won(b.amt) + ' ›</button><div style="display:flex; gap:6px; justify-content:flex-end; flex-wrap:wrap; margin-top:4px;"><button class="btn sm" data-action="crm-msg" data-cid="' + esc(b.id) + '">💬 문구</button><button class="btn sm" data-m="bill-open" data-cid="' + esc(b.id) + '">🧾 거래내역서</button><button class="btn sm primary" data-action="pay-open" data-cid="' + esc(b.id) + '">💰 수금 입력</button></div></div></div>';
     });
     h += '</div><button class="btn sm" data-action="goto-list-receivable">내역에서 미수금 판매 보기</button>';
     var PF = state.payF = state.payF || { from: '', to: '' };
@@ -13279,7 +13387,7 @@ document.addEventListener('input', function(e){
       + m.map(function(c){
         var info = im[c.id] || null, l = info && info.last;
         return '<button type="button" data-action="pick-client" data-id="'+c.id+'" style="display:block;width:100%;text-align:left;margin:0 0 6px;padding:9px 11px;border:1px solid var(--border);border-radius:10px;background:transparent;color:inherit;font:inherit;">'
-          + '<div style="display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;align-items:baseline;"><b>' + esc(c.name) + '</b><span style="font-weight:700;font-size:var(--t1);">' + clientSearchBadge(info) + '</span></div>'
+          + '<div style="display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;align-items:baseline;"><b>' + esc(c.name) + ' ' + vatBadgeHtml(c) + '</b><span style="font-weight:700;font-size:var(--t1);">' + clientSearchBadge(info, c.id) + '</span></div>'
           + (l ? '<div class="meta" style="margin-top:2px;">최근 ' + fmtDate(l.date) + ' · ' + esc(l.productName || '') + ' ' + fmtNum(l.quantity) + esc(unitOf(l)) + (state.showMoney ? ' · ' + won(l.saleAmount || 0) : '') + '</div>' : '<div class="meta">판매 기록 없음</div>')
           + '</button>';
       }).join('');
