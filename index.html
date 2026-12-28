@@ -25,6 +25,7 @@
 (function(){
   'use strict';
   var CFG_KEY = 'icebook_fbcfg';
+  var LAST_EMAIL_KEY = 'icebook_last_email';   /* 마지막 로그인 이메일만 저장 (비밀번호는 저장 안 함) */
   var TEMPLATE_ID = '98a414466f9ff4e5f0467077adb6f041';
   var app = null, auth = null, rtdb = null, uid = null, email = '';
   var readyResolve, ready = new Promise(function(r){ readyResolve = r; });
@@ -262,6 +263,18 @@
   function loadCfg(){ try { return JSON.parse(localStorage.getItem(CFG_KEY) || 'null') || DEFAULT_CFG; } catch(e){ return DEFAULT_CFG; } }
   function show(html){ var el = document.getElementById('fb-setup'); el.innerHTML = '<div class="w">' + html + '</div>'; el.classList.add('on'); }
   function hide(){ document.getElementById('fb-setup').classList.remove('on'); }
+  function lastEmail(){ try { return localStorage.getItem(LAST_EMAIL_KEY) || ''; } catch(e){ return ''; } }
+  function rememberEmail(v){ try { v = String(v || '').trim(); if (v) localStorage.setItem(LAST_EMAIL_KEY, v); } catch(e){} }
+  /* 여러 기기에서 로그인이 오래 유지되도록 로그인 유지 방식을 LOCAL로 보장. 저장소가 막힌 환경에서도 실패를 삼키고 진행 */
+  function keepLocal(){
+    try {
+      if (auth && auth.setPersistence && window.firebase && firebase.auth && firebase.auth.Persistence) {
+        var p = auth.setPersistence(firebase.auth.Persistence.LOCAL);
+        if (p && p.then) return p.then(function(){}, function(){});
+      }
+    } catch(e){}
+    return Promise.resolve();
+  }
   function msg(t, cls){ var m = $s('.msg'); if (m) { m.className = 'msg ' + (cls || ''); m.textContent = t; } }
   function krErr(e){
     var c = (e && e.code) || '';
@@ -291,8 +304,16 @@
     show('<h2>🧊 얼음장부 로그인</h2><p>처음이면 쓸 이메일·비밀번호를 정하고 <b>처음 가입하기</b>, 다른 기기에서는 같은 이메일로 <b>로그인</b>을 눌러 주세요.</p>'
       + '<div class="box"><input id="fb-em" type="email" autocomplete="username" placeholder="이메일"><input id="fb-pw" type="password" autocomplete="current-password" placeholder="비밀번호 (6자 이상)">'
       + '<button class="p" id="fb-in">로그인</button><button id="fb-up">처음 가입하기</button><button id="fb-reset">비밀번호를 잊었어요</button><div class="msg"></div></div>'
+      + '<p class="small" id="fb-multi-note">여러 기기 동시 로그인을 지원해요. 카톡·앱 안 브라우저 말고 기본 브라우저(Safari·Chrome)나 홈 화면에 추가해서 여시면 로그인이 오래 유지됩니다.</p>'
       + '<p class="small">연결 정보를 다시 넣으려면 <a href="#" id="fb-recfg">처음 설정 다시 하기</a></p>');
-    function go(fn){ var em = $s('#fb-em').value.trim(), pw = $s('#fb-pw').value; if (!em || !pw) { msg('이메일과 비밀번호를 넣어 주세요.', 'err'); return; } msg('잠시만요…'); fn(em, pw).catch(function(e){ msg(krErr(e), 'err'); }); }
+    var emEl = $s('#fb-em'), lm = lastEmail();
+    if (emEl && lm && !emEl.value) emEl.value = lm;
+    function go(fn){
+      var em = $s('#fb-em').value.trim(), pw = $s('#fb-pw').value;
+      if (!em || !pw) { msg('이메일과 비밀번호를 넣어 주세요.', 'err'); return; }
+      msg('잠시만요…');
+      keepLocal().then(function(){ return fn(em, pw); }).then(function(res){ rememberEmail(em); return res; }, function(e){ msg(krErr(e), 'err'); });
+    }
     $s('#fb-in').onclick = function(){ go(function(e, p){ return auth.signInWithEmailAndPassword(e, p); }); };
     $s('#fb-up').onclick = function(){ go(function(e, p){ return auth.createUserWithEmailAndPassword(e, p); }); };
     $s('#fb-reset').onclick = function(){ var em = $s('#fb-em').value.trim(); if (!em) { msg('이메일을 먼저 넣어 주세요.', 'err'); return; } auth.sendPasswordResetEmail(em).then(function(){ msg('비밀번호 재설정 메일을 보냈어요. 메일함을 확인해 주세요.', 'ok'); }, function(e){ msg(krErr(e), 'err'); }); };
@@ -334,9 +355,10 @@
     if (!cfg) { screenConfig(); return; }
     try { app = firebase.initializeApp(cfg); auth = firebase.auth(); rtdb = firebase.database(); }
     catch(e){ show('<h2>연결 정보 오류</h2><p>' + krErr(e) + '</p><button class="p" id="x">처음 설정 다시 하기</button>'); $s('#x').onclick = function(){ localStorage.removeItem(CFG_KEY); location.reload(); }; return; }
+    keepLocal();
     auth.onAuthStateChanged(async function(u){
       if (!u) { screenLogin(); return; }
-      uid = u.uid; email = u.email || '';
+      uid = u.uid; email = u.email || ''; rememberEmail(email);
       if (location.hash === '#setup') {
         show('<h2>설정</h2><p>로그인: <b>' + email + '</b></p><button class="p" id="x1">앱으로 돌아가기</button><button id="x2">이전 데이터 다시 가져오기</button><button id="x3">로그아웃</button><button id="x4">연결 정보 다시 넣기</button>');
         $s('#x1').onclick = function(){ location.hash = ''; location.reload(); };
