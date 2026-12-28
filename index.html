@@ -2125,7 +2125,11 @@ body[data-kb="1"] #app #view{ padding-bottom:40px!important; }
     summaryOpen: (window.innerWidth >= 700),
     listSort: 'client',
     inputTouched: false,
-    recvKind: (function(){ try { return localStorage.getItem('recvKind') || 'all'; } catch(e) { return 'all'; } })()
+    recvKind: (function(){ try { return localStorage.getItem('recvKind') || 'all'; } catch(e) { return 'all'; } })(),
+    recvView: (function(){ try { return localStorage.getItem('recvView') === 'day' ? 'day' : 'client'; } catch(e) { return 'client'; } })(),
+    recvOpen: {},
+    pfView: (function(){ try { return localStorage.getItem('recvPayView') === 'client' ? 'client' : 'list'; } catch(e) { return 'list'; } })(),
+    pfOpen: {}
   };
   /* ---- 수량 구간 단가: 저장 직전 안전장치 (복사·수량 팝업으로 저장해도 단가가 구간에 맞게 들어가요) ---- */
   var tierManual = false;
@@ -6814,7 +6818,11 @@ document.addEventListener('input', function(e){
     if ((el = e.target.closest('[data-action="owner-csv"]'))) { exportOwnerCard(el.dataset.k); return; }
     if ((el = e.target.closest('[data-action="pf-set"]'))) { var pr = pfRange(el.dataset.p); state.payF = { from: pr[0], to: pr[1] }; render(); return; }
     if ((el = e.target.closest('[data-action="report-xlsx"]'))) { monthReportXlsx(state.settleMonth || todayStr().slice(0, 7)); return; }
-    if ((el = e.target.closest('[data-action="recv-sort"]'))) { state.recvSort = el.dataset.s; render(); return; }
+    if ((el = e.target.closest('[data-action="recv-sort"]'))) { if (el.dataset.s === 'day') { state.recvView = 'day'; } else { state.recvSort = el.dataset.s; } render(); return; }
+    if ((el = e.target.closest('[data-action="recv-view"]'))) { state.recvView = el.dataset.v === 'day' ? 'day' : 'client'; try { localStorage.setItem('recvView', state.recvView); } catch(e2) {} render(); return; }
+    if ((el = e.target.closest('[data-action="recv-open"]'))) { var rk = el.dataset.k || ''; if (rk) { state.recvOpen[rk] = !state.recvOpen[rk]; render(); } return; }
+    if ((el = e.target.closest('[data-action="pf-view"]'))) { state.pfView = el.dataset.v === 'client' ? 'client' : 'list'; try { localStorage.setItem('recvPayView', state.pfView); } catch(e2) {} render(); return; }
+    if ((el = e.target.closest('[data-action="pf-open"]'))) { var pk = el.dataset.k || ''; if (pk) { state.pfOpen[pk] = !state.pfOpen[pk]; render(); } return; }
     if ((el = e.target.closest('[data-action="stl-seg"]'))) { state.stlSeg = el.dataset.s; render(); return; }
     if ((el = e.target.closest('[data-action="money-on"]'))) { state.showMoney = true; state.tab = 'list'; render(); return; }
     if ((el = e.target.closest('[data-action="money-off"]'))) { state.showMoney = false; render(); return; }
@@ -8124,10 +8132,85 @@ document.addEventListener('input', function(e){
     if (!e.target || e.target.id !== 'stl-cq') return;
     state.stlCq = e.target.value; var r = document.getElementById('stl-cq-res'); if (r) r.innerHTML = stlCqResHtml(state.stlCq);
   });
+  /* 정산(미수금) 거래처별 보기 도우미 — 거래처별 미수·선결제·수금 합계와 최근 날짜 */
+  function recvClientLedger(){
+    var pay = {}, pre = {}, lastSale = {}, lastPay = {};
+    state.payments.forEach(function(p){
+      if (!p.clientId) return;
+      var x = pay[p.clientId] || (pay[p.clientId] = { amount: 0, cnt: 0, last: '' });
+      x.amount += p.amount || 0; x.cnt++;
+      var d = p.date || ''; if (d > x.last) x.last = d;
+    });
+    state.sales.forEach(function(s){
+      if (isFactorySale(s) || !s.clientId) return;
+      var sd = s.date || ''; if (sd > (lastSale[s.clientId] || '')) lastSale[s.clientId] = sd;
+      var pp = prepaidApplied(s);
+      if (pp > 0) {
+        var y = pre[s.clientId] || (pre[s.clientId] = { amount: 0, cnt: 0, last: '' });
+        y.amount += pp; y.cnt++;
+        var pd = s.prepaidDate || s.date || ''; if (pd > y.last) y.last = pd;
+      }
+    });
+    Object.keys(pay).forEach(function(k){ lastPay[k] = pay[k].last; });
+    Object.keys(pre).forEach(function(k){ if (!lastPay[k] || pre[k].last > lastPay[k]) lastPay[k] = pre[k].last; });
+    return { pay: pay, pre: pre, lastSale: lastSale, lastPay: lastPay };
+  }
+  /* 거래처 한 곳의 일별 상세 — 미수 건 · 수금(입금) · 선결제 내역 + 수금 입력/거래내역서 버튼 */
+  function recvClientDetailHtml(b){
+    if (!b.id) return '<div class="meta" style="padding:6px 2px 4px;">거래처로 등록되지 않은 이름이라 상세 내역을 열 수 없어요.</div>';
+    var mine = state.sales.filter(function(s){ return s.clientId === b.id && !isFactorySale(s); });
+    var unpaid = mine.filter(function(s){ return owed(s) > 0 && recvKindOk(s); }).sort(function(a, c2){ return (a.date || '') < (c2.date || '') ? -1 : (a.date || '') > (c2.date || '') ? 1 : (a.createdAt || 0) - (c2.createdAt || 0); });
+    var pays = state.payments.filter(function(p){ return p.clientId === b.id; }).sort(function(a, c2){ return (a.date || '') !== (c2.date || '') ? ((a.date || '') < (c2.date || '') ? 1 : -1) : (c2.createdAt || 0) - (a.createdAt || 0); });
+    var pres = mine.filter(function(s){ return prepaidApplied(s) > 0; }).sort(function(a, c2){ var da = a.prepaidDate || a.date || '', db = c2.prepaidDate || c2.date || ''; return da < db ? 1 : da > db ? -1 : 0; });
+    var h = '';
+    h += '<div style="font-weight:700; font-size:var(--t1); margin:4px 0 2px; color:var(--ink-dim);">미수 건 ' + unpaid.length + '건' + (unpaid.length ? ' · 오래된 순' : '') + '</div>';
+    if (!unpaid.length) h += '<div class="meta" style="padding:2px 0 6px;">미수금이 없어요. 👍</div>';
+    unpaid.forEach(function(s){
+      var o = owed(s), pp = prepaidApplied(s), t = vatOf(s).total, ql = prepayQtyLine(s), part = isPartialPrepay(s), lp = laterPaidOf(s);
+      h += '<div class="row-item recv-sub-row" data-action="edit-sale" data-id="' + s.id + '" style="cursor:pointer; padding:8px 0; align-items:flex-start;">'
+        + '<div style="flex:1; min-width:0;"><div class="ttl" style="font-size:var(--t2);">📅 ' + fmtDate(s.date) + ' · ' + esc(s.productName || '') + ' ' + fmtNum(s.quantity || 0) + esc(unitOf(s)) + '</div>'
+        + '<div class="meta">총액 ' + won(t) + ' · <span class="badge neutral">' + esc(payLabel(s)) + '</span></div>'
+        + (pp > 0 ? '<div class="meta" style="color:var(--oil-ink); font-weight:700;">선결제 ' + qtyUnitLabel(prepaidQtyOf(s), prepayUnit(s)) + '(' + won(pp) + ')' + (s.prepaidDate ? ' · ' + fmtDate(s.prepaidDate) : '') + (s.prepaidMethod ? ' · ' + esc(s.prepaidMethod) : '') + '</div>' : '')
+        + (lp > 0 ? '<div class="meta" style="color:var(--success-ink); font-weight:700;">추가 입금 ' + won(lp) + (s.paidDate ? ' · ' + fmtDate(s.paidDate) : '') + '</div>' : '')
+        + (ql ? '<div class="meta"><b class="prepay-qty">' + esc(ql) + '</b></div>' : '')
+        + '<div style="margin-top:4px; display:flex; gap:6px; flex-wrap:wrap;">' + (part ? debtBtnHtml(s.clientId, 'oil', '일부 선결제') : '') + debtBtnHtml(s.clientId, 'danger', part ? '미수 잔액 ' + won(o) : '미수금 ' + won(o)) + '</div>'
+        + '</div><div style="text-align:right; flex:0 0 auto;"><div class="amt" style="color:var(--danger); font-weight:700;">' + won(o) + '</div><div class="meta">' + (pp > 0 ? '남은 잔액' : '미수') + '</div></div></div>';
+    });
+    if (pays.length) {
+      h += '<div style="font-weight:700; font-size:var(--t1); margin:10px 0 2px; color:var(--ink-dim);">수금(입금) 내역 ' + pays.length + '건 · 최신순</div>';
+      pays.forEach(function(p){
+        h += '<div class="row-item recv-sub-row" style="padding:8px 0;"><div style="flex:1; min-width:0;"><div class="ttl" style="font-size:var(--t2);">💵 ' + fmtDate(p.date) + ' · ' + won(p.amount) + ' <span class="badge neutral">' + esc(p.method || '') + '</span></div>'
+          + '<div class="meta">입금자 ' + (p.payer ? esc(p.payer) : '-') + (p.note ? ' · ' + esc(p.note) : '') + (paySplitHtml(paySplitOf(p.allocations)) ? '<br>👥 ' + paySplitHtml(paySplitOf(p.allocations)) : '') + '</div></div>'
+          + '<button type="button" class="btn sm danger" data-action="pay-undo" data-id="' + p.id + '">취소</button></div>';
+      });
+    }
+    if (pres.length) {
+      h += '<div style="font-weight:700; font-size:var(--t1); margin:10px 0 2px; color:var(--ink-dim);">선결제 내역 ' + pres.length + '건</div>';
+      pres.forEach(function(s){
+        var pp = prepaidApplied(s);
+        h += '<div class="row-item recv-sub-row" data-action="edit-sale" data-id="' + s.id + '" style="cursor:pointer; padding:8px 0;"><div style="flex:1; min-width:0;"><div class="ttl" style="font-size:var(--t2);">🧾 ' + fmtDate(s.prepaidDate || s.date || '') + ' · ' + won(pp) + ' 선결제</div>'
+          + '<div class="meta">' + esc(s.productName || '') + ' ' + fmtNum(s.quantity || 0) + esc(unitOf(s)) + ' · ' + esc(s.prepaidMethod || '-') + (s.prepaidMemo ? ' · ' + esc(s.prepaidMemo) : '') + (prepayQtyLine(s) ? ' · ' + esc(prepayQtyLine(s)) : '') + '</div></div>'
+          + '<div class="meta" style="text-align:right;">' + (owed(s) > 0 ? '잔액 ' + won(owed(s)) : '완납') + '</div></div>';
+      });
+    }
+    h += '<div class="btn-row" style="margin:10px 0 2px; flex-wrap:wrap;">'
+      + '<button type="button" class="btn sm primary" data-action="pay-open" data-cid="' + esc(b.id) + '">💰 수금 입력</button>'
+      + '<button type="button" class="btn sm" data-m="bill-open" data-cid="' + esc(b.id) + '">🧾 거래내역서</button>'
+      + '<button type="button" class="btn sm" data-action="crm-msg" data-cid="' + esc(b.id) + '">💬 문구</button>'
+      + '<button type="button" class="btn sm" data-action="debt-open" data-cid="' + esc(b.id) + '">미수금·입금 내역</button>'
+      + '<button type="button" class="btn sm" data-action="crm-client" data-id="' + esc(b.id) + '">거래처 상세 ›</button></div>';
+    return h;
+  }
+  /* 입금(수금) 내역 한 줄 — 건별 목록과 거래처별 펼침에서 같이 씀 */
+  function recvPayItemHtml(x){
+    return '<div class="row-item" style="padding:8px 0;"><div style="min-width:0;"><div class="ttl">' + esc(x.clientName || '') + ' <span class="badge neutral">' + esc(x.method || '') + '</span>' + (x.cardOwner ? ' <span class="badge neutral">👤 ' + esc(x.cardOwner) + (x.cardDirection && CARD_DIR[x.cardDirection] ? ' · ' + esc(CARD_DIR[x.cardDirection]) : '') + '</span>' : '') + '</div><div class="meta">입금일 ' + fmtDate(x.date) + ' · 수량 ' + payQty(x) + ' · 입금자 ' + (x.payer ? esc(x.payer) : '-') + (x.note ? ' · ' + esc(x.note) : '') + (paySplitHtml(paySplitOf(x.allocations)) ? '<br>👥 ' + paySplitHtml(paySplitOf(x.allocations)) : '') + '</div></div><div style="text-align:right; flex:0 0 auto;"><div class="amt">' + won(x.amount) + '</div><button class="btn sm danger" data-action="pay-undo" data-id="' + x.id + '">취소</button></div></div>';
+  }
   function viewRecv(){
     var by = {}, total = 0;
-    state.sales.forEach(function(s){ if (isFactorySale(s)) return; var o = owed(s); if (o <= 0) return; if (!recvKindOk(s)) return; var k = s.clientId || saleClientLabel(s); var b = by[k] || (by[k] = { id: s.clientId, name: saleClientLabel(s), amt: 0, n: 0, oldest: s.date, payers: [], amts: [], cats: {}, oth: {} }); var ck = s.category === '석유' ? '석유' : '얼음'; b.cats[ck] = (b.cats[ck] || 0) + o; b.amt += o; b.n++; if (isOtherPay(s)) b.oth[s.paymentMethod] = (b.oth[s.paymentMethod] || 0) + o; if (s.date < b.oldest) b.oldest = s.date; total += o; if (s.payerName && b.payers.indexOf(s.payerName) < 0) b.payers.push(s.payerName); b.amts.push(Math.round(o)); });
-    var rs = state.recvSort || 'name';
+    state.sales.forEach(function(s){ if (isFactorySale(s)) return; var o = owed(s); if (o <= 0) return; if (!recvKindOk(s)) return; var k = s.clientId || saleClientLabel(s); var b = by[k] || (by[k] = { id: s.clientId, name: saleClientLabel(s), amt: 0, n: 0, oldest: s.date, newest: s.date, payers: [], amts: [], cats: {}, oth: {} }); var ck = s.category === '석유' ? '석유' : '얼음'; b.cats[ck] = (b.cats[ck] || 0) + o; b.amt += o; b.n++; if (isOtherPay(s)) b.oth[s.paymentMethod] = (b.oth[s.paymentMethod] || 0) + o; if (s.date < b.oldest) b.oldest = s.date; if ((s.date || '') > b.newest) b.newest = s.date; total += o; if (s.payerName && b.payers.indexOf(s.payerName) < 0) b.payers.push(s.payerName); b.amts.push(Math.round(o)); });
+    var rv = state.recvView === 'day' ? 'day' : 'client';
+    var rs = state.recvSort;
+    if (['name', 'date', 'amt'].indexOf(rs) < 0) rs = rv === 'day' ? 'date' : 'amt';
     var rq = (state.recvQ || '').trim(), rqn = rq.replace(/[,\s원]/g, ''), rqNum = /^\d+$/.test(rqn) ? Number(rqn) : null;
     var allCnt = Object.keys(by).length;
     var list = Object.keys(by).map(function(k){ return by[k]; }).filter(function(b){
@@ -8140,37 +8223,136 @@ document.addEventListener('input', function(e){
       if (rs === 'date' && a.oldest !== b.oldest) return a.oldest < b.oldest ? -1 : 1;
       return a.name.localeCompare(b.name, 'ko');
     });
-    var sortLbl = { name: '상호명순', date: '오래된 날짜순', amt: '금액 큰 순', day: '날짜별 · 결제방식별' }[rs] || '상호명순';
+    var sortLbl = rv === 'day' ? '날짜별 · 결제방식별' : ({ name: '상호명순', date: '오래된 날짜순', amt: '금액 큰 순' }[rs] || '금액 큰 순');
     var kLbl = { all: '전체 미수금', inv: '🧾 계산서 미수금', etc: '📒 계산서 뺀 미수금' }[state.recvKind || 'all'];
     var h = recvKindBarHtml() + stlClientLookupHtml() + '<div class="flow"><div class="tile"><span>' + kLbl + '</span><b>' + won(total) + '</b><small>일반 판매 기준</small></div><div class="tile"><span>미수금 거래처</span><b>' + list.length + '곳</b><small>' + sortLbl + '</small></div></div>';
     h += recvKindsHtml(total) + recvOtherHtml() + recvIssuesHtml();
-    h += '<h2 class="sec-title" style="margin-top:6px;">거래처별 미수금</h2>'
-      + '<div class="seg" style="margin-bottom:8px;">' + [['name', '상호명'], ['date', '날짜'], ['amt', '금액'], ['day', '날짜·결제']].map(function(k){ return '<button type="button" class="' + (rs === k[0] ? 'on' : '') + '" data-action="recv-sort" data-s="' + k[0] + '">' + k[1] + '</button>'; }).join('') + '</div><div class="card">';
+    h += '<h2 class="sec-title" style="margin-top:6px;">' + (rv === 'day' ? '일별 미수금' : '거래처별 미수금') + '</h2>'
+      + '<div class="seg" style="margin-bottom:8px;">'
+      + '<button type="button" class="' + (rv === 'client' ? 'on' : '') + '" data-action="recv-view" data-v="client">거래처별</button>'
+      + '<button type="button" class="' + (rv === 'day' ? 'on' : '') + '" data-action="recv-view" data-v="day">일별</button>'
+      + '</div>';
+    if (rv === 'client') h += '<div class="seg" style="margin-bottom:8px;">' + [['amt', '금액순'], ['date', '오래된순'], ['name', '상호명']].map(function(k){ return '<button type="button" class="' + (rs === k[0] ? 'on' : '') + '" data-action="recv-sort" data-s="' + k[0] + '">' + k[1] + '</button>'; }).join('') + '</div>';
+    h += '<div class="card">';
     h += '<input type="search" id="recv-q" class="recv-q" placeholder="입금자명 · 거래처 · 금액으로 찾기 (예: 홍길동, 55000)" value="' + esc(rq) + '" autocomplete="off">';
     if (rq) h += '<div class="meta" style="margin:-2px 2px 8px;">' + allCnt + '곳 중 <b>' + list.length + '곳</b>이 맞아요' + (rqNum != null ? ' (미수금 한 건 금액이나 거래처 합계가 ' + fmtNum(rqNum) + '원인 곳)' : '') + '</div>';
-    if (!list.length) h += '<div class="empty">' + (rq ? '찾는 조건에 맞는 미수금이 없어요.' : '받을 돈이 없어요. 👍') + '</div>';
-    if (rs === 'day') h += recvDayHtml(rq, rqNum);
-    else list.forEach(function(b){
-      h += '<div class="row-item"><div data-action="crm-client" data-id="' + esc(b.id) + '" style="flex:1; min-width:0; cursor:pointer;"><div class="ttl">' + esc(b.name) + ' ' + vatBadgeHtml(b.id ? clientById(b.id) : null) + ' ▸</div><div class="meta">' + b.n + '건 · 가장 오래된 ' + fmtDate(b.oldest) + ' (' + Math.max(0, dayDiffStr(b.oldest, todayStr())) + '일 경과)' + (b.payers.length ? '<br>입금자 <b>' + esc(b.payers.join(', ')) + '</b>' : '') + (b.cats['얼음'] && b.cats['석유'] ? '<br>얼음 <b>' + won(b.cats['얼음']) + '</b> · 석유 <b>' + won(b.cats['석유']) + '</b>' : '') + (Object.keys(b.oth).length ? '<br>' + Object.keys(b.oth).map(function(k2){ return '<span class="badge neutral">' + (k2 === '타인카드' ? '💳 ' : '🧾 ') + esc(k2) + ' ' + won(b.oth[k2]) + '</span>'; }).join(' ') : '') + '</div></div>'
-        + '<div style="text-align:right;"><button type="button" class="amt debt-amt-btn" data-action="debt-open" data-cid="' + esc(b.id) + '" aria-label="' + esc(b.name) + ' 미수금·입금 내역 보기">' + won(b.amt) + ' ›</button><div style="display:flex; gap:6px; justify-content:flex-end; flex-wrap:wrap; margin-top:4px;"><button class="btn sm" data-action="crm-msg" data-cid="' + esc(b.id) + '">💬 문구</button><button class="btn sm" data-m="bill-open" data-cid="' + esc(b.id) + '">🧾 거래내역서</button><button class="btn sm primary" data-action="pay-open" data-cid="' + esc(b.id) + '">💰 수금 입력</button></div></div></div>';
-    });
+    if (rv === 'day') {
+      if (!list.length) h += '<div class="empty">' + (rq ? '찾는 조건에 맞는 미수금이 없어요.' : '받을 돈이 없어요. 👍') + '</div>';
+      else h += recvDayHtml(rq, rqNum);
+    } else {
+      var clLedger = recvClientLedger();
+      if (!list.length) h += '<div class="empty">' + (rq ? '찾는 조건에 맞는 미수금이 없어요.' : '받을 돈이 없어요. 👍') + '</div>';
+      else h += '<div class="hint" style="margin:0 2px 6px;">거래처를 누르면 그 거래처의 일별 미수·선결제·수금 내역이 펼쳐져요. 금액을 누르면 미수금·입금 내역 전체가 열려요.</div>';
+      list.forEach(function(b){
+        var c = b.id ? clientById(b.id) : null;
+        var payS = b.id ? (clLedger.pay[b.id] || null) : null;
+        var preS = b.id ? (clLedger.pre[b.id] || null) : null;
+        var lastSale = b.id ? (clLedger.lastSale[b.id] || b.newest) : b.newest;
+        var lastPay = b.id ? (clLedger.lastPay[b.id] || '') : '';
+        var open = !!(b.id && state.recvOpen[b.id]);
+        var stats = ['미수 ' + b.n + '건'];
+        if (preS && preS.amount > 0) stats.push('선결제 ' + won(preS.amount));
+        if (payS && payS.cnt > 0) stats.push('수금 ' + won(payS.amount) + '(' + payS.cnt + '건)');
+        if (lastSale) stats.push('최근 거래 ' + fmtDate(lastSale));
+        if (lastPay) stats.push('최근 입금 ' + fmtDate(lastPay));
+        var extra = (b.payers.length ? '<br>입금자 <b>' + esc(b.payers.join(', ')) + '</b>' : '') + (b.cats['얼음'] && b.cats['석유'] ? '<br>얼음 <b>' + won(b.cats['얼음']) + '</b> · 석유 <b>' + won(b.cats['석유']) + '</b>' : '') + (Object.keys(b.oth).length ? '<br>' + Object.keys(b.oth).map(function(k2){ return '<span class="badge neutral">' + (k2 === '타인카드' ? '💳 ' : '🧾 ') + esc(k2) + ' ' + won(b.oth[k2]) + '</span>'; }).join(' ') : '');
+        h += '<div class="row-item recv-row" data-k="' + esc(b.id || '') + '" style="align-items:flex-start;' + (open ? ' border-bottom-color:transparent;' : '') + '">'
+          + '<div' + (b.id ? ' data-action="recv-open" data-k="' + esc(b.id) + '" aria-expanded="' + (open ? 'true' : 'false') + '" style="flex:1; min-width:0; cursor:pointer;"' : ' style="flex:1; min-width:0;"') + '>'
+          + '<div class="ttl">' + (b.id ? (open ? '▾ ' : '▸ ') : '') + esc(b.name) + ' ' + vatBadgeHtml(c) + '</div>'
+          + '<div class="meta">' + b.n + '건 · 가장 오래된 ' + fmtDate(b.oldest) + ' (' + Math.max(0, dayDiffStr(b.oldest, todayStr())) + '일 경과)' + extra + '</div>'
+          + '<div class="meta recv-stat">' + stats.join(' · ') + '</div></div>'
+          + '<div style="text-align:right; flex:0 0 auto;"><button type="button" class="amt debt-amt-btn" data-action="debt-open" data-cid="' + esc(b.id) + '" aria-label="' + esc(b.name) + ' 미수금·입금 내역 보기">' + won(b.amt) + ' ›</button><div class="meta">미수 잔액</div>'
+          + '<div style="display:flex; gap:6px; justify-content:flex-end; flex-wrap:wrap; margin-top:4px;"><button class="btn sm" data-action="crm-msg" data-cid="' + esc(b.id) + '">💬 문구</button><button class="btn sm" data-m="bill-open" data-cid="' + esc(b.id) + '">🧾 거래내역서</button><button class="btn sm primary" data-action="pay-open" data-cid="' + esc(b.id) + '">💰 수금 입력</button></div></div></div>';
+        if (open) h += '<div class="recv-detail" style="padding:2px 0 10px 8px; border-left:2px solid var(--border); margin:0 0 8px 4px;">' + recvClientDetailHtml(b) + '</div>';
+      });
+    }
     h += '</div><button class="btn sm" data-action="goto-list-receivable">내역에서 미수금 판매 보기</button>';
     var PF = state.payF = state.payF || { from: '', to: '' };
     var inR = function(d){ return (!PF.from || (d || '') >= PF.from) && (!PF.to || (d || '') <= PF.to); };
-    h += '<h2 class="sec-title">입금(수금) 내역</h2><div class="card">';
+    var pfV = state.pfView === 'client' ? 'client' : 'list';
+    h += '<h2 class="sec-title">입금(수금) 내역</h2>'
+      + '<div class="seg" style="margin-bottom:8px;"><button type="button" class="' + (pfV === 'list' ? 'on' : '') + '" data-action="pf-view" data-v="list">건별</button><button type="button" class="' + (pfV === 'client' ? 'on' : '') + '" data-action="pf-view" data-v="client">거래처별</button></div><div class="card">';
     h += '<div class="quick-row" style="margin:0 0 8px;flex-wrap:wrap;">' + [['today','오늘'],['week','이번 주'],['lastweek','저번주~오늘'],['month','이번 달'],['all','전체']].map(function(x){ return '<button type="button" class="btn sm" data-action="pf-set" data-p="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div>';
     h += '<div class="grid2"><label class="field">시작일<input type="date" id="pf-from" value="' + esc(PF.from) + '"></label><label class="field">종료일<input type="date" id="pf-to" value="' + esc(PF.to) + '"></label></div>';
     var pays = state.payments.filter(function(x){ return inR(x.date); }).sort(function(a, b){ if ((a.date || '') !== (b.date || '')) return (a.date || '') < (b.date || '') ? 1 : -1; return (a.clientName || '').localeCompare(b.clientName || '', 'ko'); });
     var pAmt = 0, pQty = 0; pays.forEach(function(x){ pAmt += x.amount || 0; pQty += parseFloat(String(payQty(x)).replace(/,/g, '')) || 0; });
     h += '<div class="meta" style="margin:4px 0 8px;">' + (PF.from || PF.to ? fmtDate(PF.from || '') + ' ~ ' + (PF.to ? fmtDate(PF.to) : '오늘') : '전체 기간') + ' · <b>' + pays.length + '건</b> · 수량 <b>' + fmtNum(pQty) + '</b> · 입금 합계 <b>' + won(pAmt) + '</b></div>';
     if (!pays.length) h += '<div class="empty">이 기간에 수금 처리한 기록이 없어요.</div>';
-    pays.forEach(function(x){ h += '<div class="row-item"><div><div class="ttl">' + esc(x.clientName || '') + ' <span class="badge neutral">' + esc(x.method || '') + '</span>' + (x.cardOwner ? ' <span class="badge neutral">👤 ' + esc(x.cardOwner) + (x.cardDirection && CARD_DIR[x.cardDirection] ? ' · ' + esc(CARD_DIR[x.cardDirection]) : '') + '</span>' : '') + '</div><div class="meta">입금일 ' + fmtDate(x.date) + ' · 수량 ' + payQty(x) + ' · 입금자 ' + (x.payer ? esc(x.payer) : '-') + (x.note ? ' · ' + esc(x.note) : '') + (paySplitHtml(paySplitOf(x.allocations)) ? '<br>👥 ' + paySplitHtml(paySplitOf(x.allocations)) : '') + '</div></div><div style="text-align:right;"><div class="amt">' + won(x.amount) + '</div><button class="btn sm danger" data-action="pay-undo" data-id="' + x.id + '">취소</button></div></div>'; });
+    if (pfV === 'list') {
+      pays.forEach(function(x){ h += recvPayItemHtml(x); });
+    } else if (pays.length) {
+      var pGroups = {};
+      pays.forEach(function(x){
+        var k = x.clientId || ('n:' + (x.clientName || x.payer || '거래처 없음'));
+        var g = pGroups[k] || (pGroups[k] = { key: k, id: x.clientId || '', name: x.clientName || '', amt: 0, cnt: 0, qty: 0, last: '', items: [] });
+        g.amt += x.amount || 0; g.cnt++; g.qty += parseFloat(String(payQty(x)).replace(/,/g, '')) || 0; g.items.push(x);
+        if (!g.name && x.clientName) g.name = x.clientName;
+        if ((x.date || '') > g.last) g.last = x.date || '';
+      });
+      var clLed2 = recvClientLedger(), owedMap2 = clientOwedMap();
+      var pList = Object.keys(pGroups).map(function(k){ return pGroups[k]; }).sort(function(a, b){
+        var da = a.id ? (owedMap2[a.id] || 0) : 0, db = b.id ? (owedMap2[b.id] || 0) : 0;
+        if ((da > 0) !== (db > 0)) return da > 0 ? -1 : 1;
+        if (da !== db) return db - da;
+        return b.amt - a.amt || String(a.name).localeCompare(String(b.name), 'ko');
+      });
+      h += '<div class="hint" style="margin:0 2px 6px;">거래처를 누르면 그 거래처의 수금 건이 펼쳐져요. 미수금이 남은 거래처가 위에 와요.</div>';
+      pList.forEach(function(g){
+        var open = !!state.pfOpen['pay:' + g.key];
+        var c = g.id ? clientById(g.id) : null;
+        var owe = g.id ? (owedMap2[g.id] || 0) : 0;
+        var pre = g.id && clLed2.pre[g.id] ? clLed2.pre[g.id].amount : 0;
+        h += '<div class="row-item recv-row" data-action="pf-open" data-k="pay:' + esc(g.key) + '" style="cursor:pointer; align-items:flex-start;"><div style="flex:1; min-width:0;">'
+          + '<div class="ttl">' + (open ? '▾ ' : '▸ ') + esc(g.name || (c && c.name) || pGroups[g.key].name || '거래처 없음') + ' ' + vatBadgeHtml(c) + '</div>'
+          + '<div class="meta">수금 ' + g.cnt + '건 · 최근 입금 ' + fmtDate(g.last) + (g.qty ? ' · 수량 ' + fmtNum(g.qty) : '') + '</div>'
+          + '<div class="meta">' + (owe > 0 ? '미수 잔액 <b style="color:var(--danger);">' + won(owe) + '</b>' : '미수 없음') + (pre > 0 ? ' · 선결제 ' + won(pre) : '') + '</div>'
+          + '</div><div style="text-align:right; flex:0 0 auto;"><div class="amt">' + won(g.amt) + '</div><div class="meta">수금 합계</div></div></div>';
+        if (open) {
+          h += '<div class="recv-detail" style="padding:2px 0 8px 8px; border-left:2px solid var(--border); margin:0 0 8px 4px;">';
+          g.items.forEach(function(x){ h += recvPayItemHtml(x); });
+          h += '<div class="btn-row" style="margin-top:6px; flex-wrap:wrap;">' + (g.id ? '<button type="button" class="btn sm primary" data-action="pay-open" data-cid="' + esc(g.id) + '">💰 수금 입력</button>' + (owe > 0 ? '<button type="button" class="btn sm" data-action="debt-open" data-cid="' + esc(g.id) + '">미수금·입금 내역</button>' : '') + '<button type="button" class="btn sm" data-action="crm-client" data-id="' + esc(g.id) + '">거래처 상세 ›</button>' : '') + '</div></div>';
+        }
+      });
+    }
     h += '</div>';
     var old = state.sales.filter(function(x){ return !isFactorySale(x) && x.receivableStatus === '완료' && (rcPay(x.id) || x.paid > 0 || x.wasRecv || ['미수장부','계산서'].indexOf(x.paymentMethod) >= 0) && inR(x.paidDate || (rcPay(x.id) || {}).date || x.date); }).sort(function(a, b){ var da = a.paidDate || a.date || '', db = b.paidDate || b.date || ''; return da < db ? 1 : da > db ? -1 : 0; });
     h += '<h2 class="sec-title">미수금 → 결제 완료 내역 (판매별)</h2><div class="card"><div class="hint" style="margin:0 0 6px;">미수금이었다가 입금 처리된 판매예요. 카드를 누르면 자세히 보고 고칠 수 있어요. 수금 처리 기록이 없는 예전 건은 입금자·입금일이 비어 있을 수 있어요.</div>';
     if (!old.length) h += '<div class="empty">해당하는 건이 없어요.</div>';
-    var oAmt = 0; old.slice(0, 200).forEach(function(x){ var t = vatOf(x).total, y = rcPay(x.id), pd = x.paidDate || (y && y.date) || '', pr = (y && y.payer) || x.paidBy || '', pa = x.paid > 0 ? x.paid : t; oAmt += pa; h += '<div class="row-item" data-action="rc-open" data-id="' + x.id + '" style="cursor:pointer;"><div style="flex:1;min-width:0;"><div class="ttl">' + esc(saleClientLabel(x)) + ' <span class="badge neutral">' + esc(x.paymentMethod) + '</span> ▸</div><div class="meta">미수금액 ' + won(t) + ' · ' + esc(x.productName || '') + ' ' + fmtNum(x.quantity || 0) + esc(unitOf(x)) + '</div><div class="meta">입금일 ' + (pd ? fmtDate(pd) : '-') + ' · 입금자 ' + (pr ? esc(pr) : '-') + (((y && y.cardOwner) || x.cardOwner) && (x.paymentMethod === '타인카드' || x.paymentMethod === '타인계산서') ? ' · 👤 ' + esc((y && y.cardOwner) || x.cardOwner) : '') + '</div></div><div style="text-align:right;"><div class="amt">' + won(pa) + '</div><div class="meta">입금액</div></div></div>'; });
-    if (old.length) h += '<div class="meta" style="margin-top:6px;">' + old.length + '건 · 입금액 합계 ' + won(oAmt) + (old.length > 200 ? ' (최근 200건만 표시)' : '') + '</div>';
+    var oldRows = old.map(function(x){ var t = vatOf(x).total, y = rcPay(x.id), pd = x.paidDate || (y && y.date) || '', pr = (y && y.payer) || x.paidBy || '', pa = x.paid > 0 ? x.paid : t; return { x: x, t: t, pd: pd, pr: pr, pa: pa }; });
+    var oAmt = 0; oldRows.forEach(function(r){ oAmt += r.pa; });
+    var doneRowHtml = function(r){ var x = r.x, y = rcPay(x.id); return '<div class="row-item" data-action="rc-open" data-id="' + x.id + '" style="cursor:pointer;"><div style="flex:1;min-width:0;"><div class="ttl">' + esc(saleClientLabel(x)) + ' <span class="badge neutral">' + esc(x.paymentMethod) + '</span> ▸</div><div class="meta">미수금액 ' + won(r.t) + ' · ' + esc(x.productName || '') + ' ' + fmtNum(x.quantity || 0) + esc(unitOf(x)) + '</div><div class="meta">입금일 ' + (r.pd ? fmtDate(r.pd) : '-') + ' · 입금자 ' + (r.pr ? esc(r.pr) : '-') + (((y && y.cardOwner) || x.cardOwner) && (x.paymentMethod === '타인카드' || x.paymentMethod === '타인계산서') ? ' · 👤 ' + esc((y && y.cardOwner) || x.cardOwner) : '') + '</div></div><div style="text-align:right;"><div class="amt">' + won(r.pa) + '</div><div class="meta">입금액</div></div></div>'; };
+    if (pfV === 'client' && oldRows.length) {
+      var dGroups = {};
+      oldRows.forEach(function(r){
+        var k = r.x.clientId || ('n:' + saleClientLabel(r.x));
+        var g = dGroups[k] || (dGroups[k] = { key: k, id: r.x.clientId || '', name: saleClientLabel(r.x), amt: 0, cnt: 0, last: '', rows: [] });
+        g.amt += r.pa; g.cnt++; g.rows.push(r); if ((r.pd || '') > g.last) g.last = r.pd || '';
+      });
+      var owedMap3 = clientOwedMap();
+      var dList = Object.keys(dGroups).map(function(k){ return dGroups[k]; }).sort(function(a, b){
+        var da = a.id ? (owedMap3[a.id] || 0) : 0, db = b.id ? (owedMap3[b.id] || 0) : 0;
+        if ((da > 0) !== (db > 0)) return da > 0 ? -1 : 1;
+        if (da !== db) return db - da;
+        return b.amt - a.amt || String(a.name).localeCompare(String(b.name), 'ko');
+      });
+      dList.forEach(function(g){
+        var open = !!state.pfOpen['done:' + g.key];
+        var c = g.id ? clientById(g.id) : null;
+        var owe = g.id ? (owedMap3[g.id] || 0) : 0;
+        h += '<div class="row-item recv-row" data-action="pf-open" data-k="done:' + esc(g.key) + '" style="cursor:pointer; align-items:flex-start;"><div style="flex:1; min-width:0;">'
+          + '<div class="ttl">' + (open ? '▾ ' : '▸ ') + esc(g.name) + ' ' + vatBadgeHtml(c) + '</div>'
+          + '<div class="meta">결제 완료 ' + g.cnt + '건 · 최근 입금 ' + fmtDate(g.last) + (owe > 0 ? ' · <b style="color:var(--danger);">미수 잔액 ' + won(owe) + '</b>' : '') + '</div>'
+          + '</div><div style="text-align:right; flex:0 0 auto;"><div class="amt">' + won(g.amt) + '</div><div class="meta">입금액 합계</div></div></div>';
+        if (open) {
+          h += '<div class="recv-detail" style="padding:2px 0 8px 8px; border-left:2px solid var(--border); margin:0 0 8px 4px;">';
+          g.rows.slice(0, 200).forEach(function(r){ h += doneRowHtml(r); });
+          h += '</div>';
+        }
+      });
+    } else {
+      oldRows.slice(0, 200).forEach(function(r){ h += doneRowHtml(r); });
+    }
+    if (old.length) h += '<div class="meta" style="margin-top:6px;">' + old.length + '건 · 입금액 합계 ' + won(oAmt) + (old.length > 200 && pfV !== 'client' ? ' (최근 200건만 표시)' : '') + '</div>';
     return h + '</div>';
   }
   function openProductDetail(pid){
