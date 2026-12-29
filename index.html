@@ -2022,13 +2022,19 @@ html:root[data-theme="dark"] body #backup-nag button:not(#bn-go){ background:var
 #app .nh-banner .r{ margin-left:auto; font-size:13px; font-weight:700; color:var(--ice); white-space:nowrap; }
 #app .nh-oil{ position:relative; background:var(--surface); border:1px solid var(--border); border-radius:20px; padding:16px 16px 14px 22px; margin:0 0 12px; overflow:hidden; cursor:pointer; }
 #app .nh-oil::before{ content:''; position:absolute; left:0; top:0; bottom:0; width:5px; background:var(--gold); }
+#app .nh-oil.ice::before{ background:var(--ice); }
 #app .nh-oil .top{ display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
 #app .nh-tag{ background:var(--gold-soft); color:var(--gold); font-size:13px; font-weight:800; padding:5px 10px; border-radius:10px; }
+#app .nh-oil.ice .nh-tag{ background:var(--ice-soft); color:var(--ice-ink); }
 #app .nh-oil .nm{ font-size:19px; font-weight:800; }
-#app .nh-oil .mid{ display:flex; align-items:baseline; justify-content:space-between; gap:10px; margin:10px 0 6px; }
-#app .nh-oil .big{ font:700 34px var(--font-mono); color:var(--gold); letter-spacing:-.03em; }
+#app .nh-oil .mid{ display:flex; align-items:flex-end; justify-content:space-between; gap:10px; margin:8px 0 6px; }
+#app .nh-oil .bigw{ display:flex; flex-direction:column; align-items:flex-start; min-width:0; }
+#app .nh-oil .cap{ font-size:13px; font-weight:700; color:var(--ink-dim); margin-bottom:2px; }
+#app .nh-oil .big{ font:700 34px var(--font-mono); color:var(--gold); letter-spacing:-.03em; line-height:1.15; }
+#app .nh-oil.ice .big{ color:var(--ice); }
 #app .nh-oil .big small{ font-size:16px; color:var(--ink-dim); margin-left:4px; }
-#app .nh-oil .cost{ font:500 14px var(--font-mono); color:var(--ink-dim); }
+#app .nh-oil .cost{ font:500 14px var(--font-mono); color:var(--ink-dim); padding-bottom:6px; text-align:right; }
+#app .nh-oil .parts{ font-size:14px; color:var(--ink-dim); margin-top:5px; line-height:1.45; }
 #app .nh-oil .flow{ font-size:14px; color:var(--ink-dim); display:flex; flex-wrap:wrap; gap:4px 14px; }
 #app .nh-oil .flow b{ font-family:var(--font-mono); }
 #app .nh-oil .flow .p{ color:var(--success-ink); } #app .nh-oil .flow .m{ color:var(--danger-ink); } #app .nh-oil .flow .c{ color:var(--gold); }
@@ -15847,6 +15853,12 @@ document.addEventListener('input', function(e){
   }
 
   /* ---------- 홈: 오늘의 납품 ---------- */
+  /* 석유 카테고리에는 석유(등유 등) 외에 난로·석유통 같은 용품도 들어 있음. 재고 카드는 기름(L 단위) 품목만 보여요 */
+  function isFuelProduct(p){
+    if (!p || p.category !== '석유') return false;
+    if (/^(l|리터|ℓ)$/i.test(String(unitOf(p) || '').trim())) return true;
+    return /등유|경유|휘발유|난방유|보일러유/.test(String(p.name || ''));
+  }
   function nhHomeTop(c, ts, lateRv){
     var td = c.today, rv = c.todayRv || [];
     var rvNames = rv.slice(0, 2).map(function(r){ return esc(r.clientName || ''); }).join(' · ') + (rv.length > 2 ? ' 외 ' + (rv.length - 2) : '');
@@ -15870,12 +15882,38 @@ document.addEventListener('input', function(e){
     h += '<div class="nh-twocol">' + pay + prod + '</div>';
     h += '<div class="nh-btns"><button type="button" class="nh-btn pri" data-action="goto-input">＋ 판매 입력</button><button type="button" class="nh-btn gold" data-action="rv-new">＋ 행사 예약</button></div>';
     h += '<div class="nh-banner" data-action="goto-tab" data-tab="stock"><span class="ic">🚚</span><b>차량 출고 · 입고 · 마감</b><span class="r">상차·반품·실재고 →</span></div>';
+    var qtyFlow = function(q){ var ks = Object.keys(q).filter(function(u){ return q[u]; }); return ks.length ? ks.map(function(u){ return fmtNum(q[u]) + esc(u); }).join(' · ') : '0'; };
+    var bigQty = function(q, defU){
+      var ks = Object.keys(q).filter(function(u){ return q[u]; });
+      if (!ks.length) return '0<small>' + esc(defU || '개') + ' ›</small>';
+      return ks.map(function(u, i){ return fmtNum(q[u]) + '<small>' + esc(u) + (i === ks.length - 1 ? ' ›' : '') + '</small>'; }).join(' ');
+    };
+    /* 오늘 입고(출고·추가)한 얼음의 남은 수량: 오늘 입고 − 판매 − 서비스 − 파기 (전날 이월 없음) */
+    if (c.cat !== '석유') {
+      var iceIn = sortedProducts().filter(function(p){ return p.category !== '석유'; }).map(function(p){ return { p: p, si: stockInfo(td, p) }; })
+        .filter(function(x){ return r2((x.si.load || 0) + (x.si.extra || 0)) > 0; });
+      var IQ = { inQ: {}, sold: {}, svc: {}, disc: {}, rem: {} }, iceParts = [];
+      iceIn.forEach(function(x){
+        var u = unitOf(x.p) || '개', inQ = r2((x.si.load || 0) + (x.si.extra || 0)), sd = r2(x.si.sold || 0), sv = r2(x.si.svc || 0), dc = r2(x.si.discard || 0), rm = r2(inQ - sd - sv - dc);
+        addQty(IQ.inQ, u, inQ); addQty(IQ.sold, u, sd); addQty(IQ.svc, u, sv); addQty(IQ.disc, u, dc); addQty(IQ.rem, u, rm);
+        iceParts.push(esc(x.p.name) + ' ' + fmtNum(rm) + esc(u));
+      });
+      var hasSvc = Object.keys(IQ.svc).some(function(u){ return IQ.svc[u]; }), hasDisc = Object.keys(IQ.disc).some(function(u){ return IQ.disc[u]; });
+      var iceFlow = iceIn.length
+        ? '<div class="flow"><span>오늘 입고 <b class="p">+' + qtyFlow(IQ.inQ) + '</b></span><span>판매 <b class="m">−' + qtyFlow(IQ.sold) + '</b></span>'
+          + (hasSvc ? '<span>서비스 <b class="m">−' + qtyFlow(IQ.svc) + '</b></span>' : '') + (hasDisc ? '<span>파기 <b class="m">−' + qtyFlow(IQ.disc) + '</b></span>' : '') + '</div>'
+          + (iceParts.length > 1 ? '<div class="parts">' + iceParts.join(' · ') + '</div>' : '')
+        : '<div class="flow"><span>오늘 입고 기록이 아직 없어요</span></div>';
+      h += '<div class="nh-oil ice" data-action="goto-tab" data-tab="stock"><div class="top"><span class="nh-tag">오늘 입고</span><span class="nm">얼음</span></div>'
+        + '<div class="mid"><span class="bigw"><span class="cap">남은 수량</span><span class="big">' + bigQty(IQ.rem, '개') + '</span></span></div>'
+        + iceFlow + '</div>';
+    }
     if (c.cat !== '얼음') {
-      sortedProducts().filter(function(p){ return p.category === '석유'; }).slice(0, 2).forEach(function(p){
-        var si = stockInfo(td, p), u = unitOf(p) || 'L', inQ = r2((si.load || 0) + (si.extra || 0)), outQ = r2((si.sold || 0) + (si.svc || 0)), carry = r2((si.out || 0) - inQ);
+      sortedProducts().filter(isFuelProduct).slice(0, 2).forEach(function(p){
+        var si = stockInfo(td, p), u = unitOf(p) || 'L', inQ = r2((si.load || 0) + (si.extra || 0)), outQ = r2((si.sold || 0) + (si.svc || 0)), carry = r2((si.out || 0) - inQ), disc = r2(si.discard || 0);
         h += '<div class="nh-oil" data-action="goto-tab" data-tab="stock"><div class="top"><span class="nh-tag">석유 재고</span><span class="nm">' + esc(p.name) + '</span></div>'
-          + '<div class="mid"><span class="big">' + fmtNum(si.remain) + '<small>' + esc(u) + ' ›</small></span>' + (p.cost ? '<span class="cost">매입단가 ' + fmtNum(p.cost) + '원/' + esc(u) + '</span>' : '') + '</div>'
-          + '<div class="flow"><span>전일 이월 <b class="c">' + fmtNum(carry) + '</b></span><span>오늘 입고 <b class="p">+' + fmtNum(inQ) + '</b></span><span>오늘 출고 <b class="m">-' + fmtNum(outQ) + '</b></span></div></div>';
+          + '<div class="mid"><span class="bigw"><span class="cap">남은 수량</span><span class="big">' + fmtNum(si.remain) + '<small>' + esc(u) + ' ›</small></span></span>' + (p.cost ? '<span class="cost">매입단가 ' + fmtNum(p.cost) + '원/' + esc(u) + '</span>' : '') + '</div>'
+          + '<div class="flow"><span>전일 이월 <b class="c">' + fmtNum(carry) + '</b></span><span>오늘 입고 <b class="p">+' + fmtNum(inQ) + '</b></span><span>오늘 출고 <b class="m">−' + fmtNum(outQ) + '</b></span>' + (disc > 0 ? '<span>파기 <b class="m">−' + fmtNum(disc) + '</b></span>' : '') + '</div></div>';
       });
     }
     var d30 = shiftDateStr(td, -30), old = (c.gs || []).filter(function(s){ return owed(s) > 0 && s.date && s.date < d30; });
