@@ -9358,7 +9358,8 @@ document.addEventListener('input', function(e){
     F = D + E; var cash = B.cash.a;
     var N8 = F / 1.1, O8 = N8 + cash, net = O8 - cost + factory, totalProfit = (F + cash - cost + factory) / 1.1;
     var taxC = 0, taxO = 0;
-    Object.keys(rowsBy).forEach(function(k){ var r = rowsBy[k]; if (r.cash) taxC += (r.cash - r.cost) * 0.033; if (r.other) taxO += (r.other / 1.1 - r.cost) * 0.033; });
+    /* 석유 월 정산은 현금 건을 사업소득 3.3% 공제에서 뺀다 (카드·지출증빙·계산서·장부만 3.3%) */
+    Object.keys(rowsBy).forEach(function(k){ var r = rowsBy[k]; if (r.cash && cat !== '석유') taxC += (r.cash - r.cost) * 0.033; if (r.other) taxO += (r.other / 1.1 - r.cost) * 0.033; });
     var tr = function(a, b, c, d, bold){ return '<tr' + (bold ? ' style="font-weight:700;"' : '') + '><td>' + a + '</td><td style="text-align:right;">' + b + '</td><td style="text-align:right;">' + c + '</td><td style="text-align:right;">' + d + '</td></tr>'; };
     var W = function(v){ return won(Math.round(v)); };
     h += '<div class="card" style="margin-bottom:10px; overflow-x:auto;"><div style="font-weight:700; margin-bottom:6px;">[' + cat + ' 판매 수익 현황]</div><table style="width:100%; border-collapse:collapse; font-size:var(--t1);"><tr class="meta"><td>구분</td><td style="text-align:right;">공급가액</td><td style="text-align:right;">부가세</td><td style="text-align:right;">총 금액(개수)</td></tr>';
@@ -9368,7 +9369,8 @@ document.addEventListener('input', function(e){
     if (cat === '얼음') h += '<div class="card" style="margin-bottom:10px;"><div style="font-weight:700; margin-bottom:6px;">매입 단가표 (엑셀 AB2:AL2)</div><div class="grid2">' + SETTLE_ICE.map(function(k){ return '<label class="field">' + esc(k) + '<input type="number" class="st-price" data-k="' + esc(k) + '" min="0" value="' + (pr[k] != null ? pr[k] : 0) + '"></label>'; }).join('') + '</div><div class="hint">엑셀처럼 판매량 × 이 단가로 매입을 계산해요. 월마다 따로 저장돼요(드라이 小·大는 6월 기준 27,000·37,000원).</div></div>';
     h += '<div class="card" style="margin-bottom:10px;"><div style="font-weight:700; margin-bottom:6px;">순수익</div><table style="width:100%; border-collapse:collapse; font-size:var(--t1);">'
       + tr('총 판매금(현금 포함, 부가세 제외)', '', '', W(O8)) + tr('매입 총액', '', '', W(cost)) + tr('순수익 (판매금 − 매입 + 공장 배송)', '', '', W(net), true)
-      + tr('사업소득 3.3% · 현금', '', '', W(taxC)) + tr('사업소득 3.3% · 그외', '', '', W(taxO)) + tr('실 순수익 (3.3% 제외)', '', '', W(net - taxC - taxO), true) + '</table></div>';
+      + tr('사업소득 3.3% · 현금' + (cat === '석유' ? ' <span class="meta">(석유는 제외)</span>' : ''), '', '', W(taxC)) + tr('사업소득 3.3% · 그외', '', '', W(taxO)) + tr('실 순수익 (3.3% 제외)', '', '', W(net - taxC - taxO), true) + '</table>'
+      + (cat === '석유' ? '<div class="hint" style="margin-top:6px; line-height:1.6;">석유 월 정산은 <b>현금 건을 사업소득 3.3% 공제에서 빼요.</b> 카드·현금지출증빙·세금계산서·장부(계산서) 건만 3.3% 공제해요.</div>' : '') + '</div>';
     var keys = Object.keys(items).sort(function(a, b){ var ia = SETTLE_ICE.indexOf(a), ib = SETTLE_ICE.indexOf(b); return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b, 'ko'); });
     h += '<div class="card" style="margin-bottom:10px; overflow-x:auto;"><div style="font-weight:700; margin-bottom:6px;">품목별 판매량 · 매입금액</div><table style="width:100%; border-collapse:collapse; font-size:var(--t1);"><tr class="meta"><td>품목</td><td style="text-align:right;">판매량</td><td style="text-align:right;">서비스</td><td style="text-align:right;">매입금액</td></tr>';
     keys.forEach(function(k){ h += tr(esc(k), fmtNum(items[k].q), items[k].sv ? fmtNum(items[k].sv) : '-', W(items[k].c)); });
@@ -9377,7 +9379,7 @@ document.addEventListener('input', function(e){
     var T = { AM:0, AN:0, AO:0, AP:0, AQ:0, AS:0, AT:0, pay:{ cash:0, proof:0, card:0, book:0, tax:0 } };
     var th = function(t){ return '<td style="text-align:right; white-space:nowrap; padding:2px 5px;">' + t + '</td>'; };
     var bodyRows = rws.map(function(r){
-      var AM = r.cost, AN = r.cash ? r.cash - AM : 0, AO = r.other ? r.other / 1.1 - AM : 0, AP = AN + AO, AQ = AP * 0.967, AS = AN * 0.033, AT = AO * 0.033;
+      var AM = r.cost, AN = r.cash ? r.cash - AM : 0, AO = r.other ? r.other / 1.1 - AM : 0, AP = AN + AO, AS = (cat === '석유' ? 0 : AN * 0.033), AT = AO * 0.033, AQ = (cat === '석유' ? AP - AT : AP * 0.967);
       T.AM += AM; T.AN += AN; T.AO += AO; T.AP += AP; T.AQ += AQ; T.AS += AS; T.AT += AT;
       ['cash','proof','card','book','tax'].forEach(function(b){ T.pay[b] += r.pay[b] || 0; });
       return '<tr><td style="white-space:nowrap; padding:2px 5px;">' + r.date.slice(5) + '</td><td style="white-space:nowrap; padding:2px 5px;">' + esc(r.name) + '</td>'
@@ -9387,7 +9389,7 @@ document.addEventListener('input', function(e){
     }).join('');
     h += '<div class="card" style="margin-bottom:10px; overflow-x:auto;"><div style="font-weight:700; margin-bottom:6px;">월간보고양식 (줄별 계산, 엑셀과 동일)</div><table style="border-collapse:collapse; font-size:var(--t1);"><tr class="meta"><td style="padding:2px 5px;">날짜</td><td style="padding:2px 5px;">상호</td>' + keys.map(function(k){ return th(esc(k)); }).join('') + th('서비스') + th('현금') + th('현금지출증빙') + th('카드') + th('장부') + th('세금계산서') + th('합계(AM)') + th('현금 순수익(AN)') + th('그외 순수익(AO)') + th('순수익(AP)') + th('실(AQ)') + th('3.3% 현금(AS)') + th('3.3% 그외(AT)') + '</tr>' + bodyRows
       + '<tr style="font-weight:700;"><td style="padding:2px 5px;">합계</td><td></td>' + keys.map(function(k){ return th(fmtNum(items[k].q)); }).join('') + th('') + ['cash','proof','card','book','tax'].map(function(b){ return th(W(T.pay[b])); }).join('') + th(W(T.AM)) + th(W(T.AN)) + th(W(T.AO)) + th(W(T.AP)) + th(W(T.AQ)) + th(W(T.AS)) + th(W(T.AT)) + '</tr></table>'
-      + '<div class="hint" style="margin-top:6px; line-height:1.6;">합계(AM) = 품목 수량 × 단가표 합 (서비스 제외) · 현금 순수익(AN) = 현금 − AM (현금이 없으면 0) · 그외 순수익(AO) = (현금지출증빙+카드+장부+세금계산서) ÷ 1.1 − AM (없으면 0) · 순수익(AP) = AN + AO · 실(AQ) = AP × 0.967 · 3.3%(AS) = AN × 3.3% · 3.3%(AT) = AO × 3.3%</div></div>';
+      + '<div class="hint" style="margin-top:6px; line-height:1.6;">합계(AM) = 품목 수량 × 단가표 합 (서비스 제외) · 현금 순수익(AN) = 현금 − AM (현금이 없으면 0) · 그외 순수익(AO) = (현금지출증빙+카드+장부+세금계산서) ÷ 1.1 − AM (없으면 0) · 순수익(AP) = AN + AO' + (cat === '석유' ? ' · 실(AQ) = AP − AT · 3.3%(AS) = 0 (석유 현금 건은 3.3% 제외) · 3.3%(AT) = AO × 3.3%' : ' · 실(AQ) = AP × 0.967 · 3.3%(AS) = AN × 3.3% · 3.3%(AT) = AO × 3.3%') + '</div></div>';
     var ocAll = (state.settleSales || []).filter(function(x){ return isOtherPay(x); });
     var ownerCard = function(kind, title, short, only){
       var oc = ocAll.filter(function(x){ return x.paymentMethod === kind && (!only || only(x)); }).sort(function(a, b){ return String(a.cardOwner || '').localeCompare(String(b.cardOwner || ''), 'ko') || (a.date < b.date ? -1 : a.date > b.date ? 1 : 0); });
@@ -9421,7 +9423,7 @@ document.addEventListener('input', function(e){
     h += '<div class="card" style="margin-bottom:10px; overflow-x:auto;"><div style="font-weight:700; margin-bottom:6px;">일일 합산 (일별 판매량)</div><table style="width:100%; border-collapse:collapse; font-size:var(--t1);"><tr class="meta"><td>날짜</td>' + keys.map(function(k){ return '<td style="text-align:right;">' + esc(k) + '</td>'; }).join('') + '</tr>';
     dates.forEach(function(d){ h += '<tr><td>' + d.slice(5) + '</td>' + keys.map(function(k){ return '<td style="text-align:right;">' + (daily[d][k] ? fmtNum(daily[d][k]) : '') + '</td>'; }).join('') + '</tr>'; });
     h += '<tr style="font-weight:700;"><td>합계</td>' + keys.map(function(k){ return '<td style="text-align:right;">' + fmtNum(items[k].q) + '</td>'; }).join('') + '</tr></table></div>';
-    h += '<div class="hint">엑셀 정산 시트(얼음 결산)와 같은 수식이에요. 사업소득 3.3% 계산의 줄별 매입은 엑셀 그대로 포대 칸에 제빙 수량×제빙 단가가 들어가요(엑셀 AG열 수식 기준). 석유는 판매 기록의 매입단가를 써요.</div>';
+    h += '<div class="hint">엑셀 정산 시트(얼음 결산)와 같은 수식이에요. 사업소득 3.3% 계산의 줄별 매입은 엑셀 그대로 포대 칸에 제빙 수량×제빙 단가가 들어가요(엑셀 AG열 수식 기준). 석유는 판매 기록의 매입단가를 써요.' + (cat === '석유' ? ' 석유 월 정산은 현금 건을 3.3% 공제에서 제외해요(카드·지출증빙·계산서·장부만 3.3%).' : '') + '</div>';
     return h;
   }
   async function saveOilCost(){
